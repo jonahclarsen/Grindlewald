@@ -51,8 +51,9 @@ try {
   await page.locator('#discover-button').click();
   await page.locator('[data-add-discovered]').first().click();
   if(mobile) {
-   assert.equal(await page.locator('[data-page="automations-page"]').count(),0);
-   assert.equal(await page.locator('#automations-page').count(),0);
+   await page.locator('[data-page="automations-page"]').click();
+   await page.locator('#schedule-editor').filter({hasText:'Pair with your Mac in Settings.'}).waitFor();
+   assert.equal(await page.locator('#add-schedule').isHidden(),true);
    assert.equal(await page.locator('#shortcuts-page').count(),0);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    assert.equal(await page.evaluate(()=>{const nav=document.querySelector('nav').getBoundingClientRect();return [...document.querySelectorAll('nav button')].every(button=>button.getBoundingClientRect().bottom<=nav.bottom);}),true);

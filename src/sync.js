@@ -51,7 +51,7 @@ export async function createSync({platform, getSettings, applySettings, executeF
   const apply=async()=>{
     model.combineDuplicates();
     const before=getSettings(); const next=model.materialize(before);
-    if (JSON.stringify([before.devices,before.presets]) !== JSON.stringify([next.devices,next.presets])) {
+    if (JSON.stringify([before.devices,before.presets,before.schedules]) !== JSON.stringify([next.devices,next.presets,next.schedules])) {
       await applySettings(next); onChange();
     }
     await persist();
@@ -63,7 +63,7 @@ export async function createSync({platform, getSettings, applySettings, executeF
     busy=true;
     try {
       await capture();
-      const result=await request('sync',{records:model.state.records});
+      const result=await request('sync',{records:model.state.records,automations:true});
       await capture(); // Preserve edits made during the network request.
       model.merge(result.records); await apply();
       status.textContent='Synced';
@@ -104,7 +104,7 @@ export async function createSync({platform, getSettings, applySettings, executeF
       if (join && !/^[a-f0-9]{64}$/.test(value)) throw Error('Paste the pairing code from your other device');
       token=join ? value : Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
       model=new SyncModel(platform);
-      const {records}=await request('sync',{records:{}});
+      const {records}=await request('sync',{records:{},automations:true});
       if (join) {
         model.merge(records);
         // Match existing lights by name; keep this device's Bluetooth identity.
@@ -130,8 +130,8 @@ export async function createSync({platform, getSettings, applySettings, executeF
         model.capture(remote);
         await applySettings(model.materialize(remote)); onChange();
       } else model.capture(getSettings());
-      const result=await request('sync',{records:model.state.records});model.merge(result.records);await apply();
-      await persist();display();status.textContent='Synced';
+      const result=await request('sync',{records:model.state.records,automations:true});model.merge(result.records);await apply();
+      await persist();display();status.textContent='Synced';onChange();
     } catch(error) {token=previous.token;model=previous.model;status.textContent=String(error.message ?? error);}
     finally {busy=false;}
   }
@@ -141,7 +141,7 @@ export async function createSync({platform, getSettings, applySettings, executeF
     try {await copy(code.value);status.textContent='Code copied';}
     catch {status.textContent='Could not copy the code';}
   };
-  document.querySelector('#sync-disconnect').onclick=async()=>{token='';await persist();display();status.textContent='Sync off';};
+  document.querySelector('#sync-disconnect').onclick=async()=>{token='';await persist();display();status.textContent='Sync off';onChange();};
   display();status.textContent=token?'Connecting…':'Pair once to share lights and presets';
   const schedule=()=>{clearTimeout(timer);timer=setTimeout(async()=>{await exchange();schedule();},platform==='macos'?5000:8000);};
   schedule();exchange();
@@ -149,6 +149,7 @@ export async function createSync({platform, getSettings, applySettings, executeF
   window.addEventListener('focus',exchange);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden) exchange();});
   return {
+    paired(){return Boolean(token);},
     changed(){return capture();},
     async shareAccount(account){
       if(token)await request('account',{type:'put',blob:await sealAccount(token,account)});

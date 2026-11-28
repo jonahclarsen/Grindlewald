@@ -449,7 +449,15 @@ async function toggleScene(scene) {
   }
 }
 
+// Android can't see the Mac's network, so it reuses the home network the Mac saved.
+const macHomeNetwork = () => settings.schedules.find((schedule) => schedule.floodlightNetwork)?.floodlightNetwork ?? null;
+const networkMessage = (schedule) => !isMobile
+  ? homeNetworkMessage(schedule, currentHomeNetwork, currentNetworkState)
+  : schedule.floodlights === "on_home_network" && schedule.floodlightNetwork ? "When the Mac is on its home network."
+    : macHomeNetwork() ? "" : "Save a home network on the Mac first.";
+
 async function refreshHomeNetwork() {
+  if (isMobile) return macHomeNetwork();
   const request = ++networkRequest;
   networkRefreshing += 1;
   let fingerprint = null;
@@ -472,7 +480,7 @@ async function refreshHomeNetwork() {
   }
   document.querySelectorAll("[data-network-help]").forEach((help) => {
     const schedule = settings.schedules[Number(help.closest("[data-schedule-index]").dataset.scheduleIndex)];
-    help.textContent = homeNetworkMessage(schedule, currentHomeNetwork, currentNetworkState);
+    help.textContent = networkMessage(schedule);
   });
   return fingerprint;
 }
@@ -560,7 +568,13 @@ function clockTime(value) {
 }
 
 function renderSchedules() {
-  if (isMobile) return;
+  // Android edits the paired Mac's automations; only the Mac runs them.
+  const paired = !isMobile || Boolean(sync?.paired());
+  $("#add-schedule").hidden = !paired;
+  if (!paired) {
+    $("#schedule-editor").innerHTML = '<div class="empty">Pair with your Mac in Settings.</div>';
+    return;
+  }
   settings.schedules.forEach((schedule) => { schedule.allLights = usesAllLights(schedule); });
   const presetOptions = '<option value="">No preset</option>' + settings.presets.map((preset) => `<option value="${escapeHtml(preset.name)}">${escapeHtml(preset.name)}</option>`).join("");
   $("#schedule-editor").innerHTML = settings.schedules.length ? sortedScheduleEntries(settings.schedules).map(({ schedule, index }) => {
@@ -605,23 +619,23 @@ function renderSchedules() {
           <option value="" selected disabled>Disable for</option>
           ${Array.from({ length: 8 }, (_, index) => `<option value="${index + 1}">${index + 1} ${index === 0 ? "day" : "days"}</option>`).join("")}
         </select>
-        <button class="remove-button schedule-remove" data-remove-schedule="${index}" aria-label="Remove automation" title="Remove automation"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+        ${isMobile && schedule.macCommand ? "" : `<button class="remove-button schedule-remove" data-remove-schedule="${index}" aria-label="Remove automation" title="Remove automation"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>`}
         <button class="collapse-button" data-collapse-schedule="${escapeHtml(schedule.id)}" aria-label="Collapse automation" aria-expanded="true"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
       </div>
       <div class="field-grid">
         <small class="field full schedule-pause-status" data-schedule-pause-status="${index}" ${pauseLabel ? "" : "hidden"}>${escapeHtml(pauseLabel)}</small>
         <label class="field">Every day at<input type="time" data-schedule-field="time" value="${escapeHtml(schedule.time)}"></label>
-        <div class="field run-on-use"><label><input type="checkbox" data-schedule-field="runOnUse" ${schedule.runOnUse ? "checked" : ""}>or once the computer is used after</label><input type="time" data-schedule-field="runOnUseAfter" aria-label="Computer used after" value="${escapeHtml(schedule.runOnUseAfter || defaultRunOnUseAfter(schedule.time))}" ${schedule.runOnUse ? "" : "disabled"}><small data-run-on-use-error role="alert" hidden></small></div>
+        <div class="field run-on-use"><label><input type="checkbox" data-schedule-field="runOnUse" ${schedule.runOnUse ? "checked" : ""}>or once the ${isMobile ? "Mac" : "computer"} is used after</label><input type="time" data-schedule-field="runOnUseAfter" aria-label="Computer used after" value="${escapeHtml(schedule.runOnUseAfter || defaultRunOnUseAfter(schedule.time))}" ${schedule.runOnUse ? "" : "disabled"}><small data-run-on-use-error role="alert" hidden></small></div>
         <label class="field">Preset<select data-schedule-field="preset">${presetOptions.replace(`value="${escapeHtml(schedule.preset)}"`, `value="${escapeHtml(schedule.preset)}" selected`)}</select></label>
         <div class="field full">Lights <span class="check-row"><label class="check-pill"><input type="checkbox" data-schedule-field="allLights" ${allLights ? "checked" : ""}>All lights</label>${settings.devices.map((device) => `<label class="check-pill"><input type="checkbox" data-schedule-light="${escapeHtml(device.name)}" ${!allLights && schedule.lights.includes(device.name) ? "checked" : ""}>${escapeHtml(device.name)}</label>`).join("") || "No lights configured"}</span><small>${!schedule.preset || (!allLights && !schedule.lights.length) ? "This preset will not change the lights." : allLights ? "This preset will change all enabled lights." : "This preset will change the selected lights."}</small></div>
-        <div class="field full">Floodlights <span class="radio-row" role="radiogroup" aria-label="Floodlights"><label class="radio-pill"><input type="radio" name="floodlights-${escapeHtml(schedule.id)}" value="on_home_network" data-floodlight-network ${floodlightAction === "on_home_network" ? "checked" : ""}><span>Turn on if on home network</span></label><label class="radio-pill"><input type="radio" name="floodlights-${escapeHtml(schedule.id)}" value="on" data-schedule-field="floodlights" ${floodlightAction === "on" ? "checked" : ""}>Turn on</label><label class="radio-pill"><input type="radio" name="floodlights-${escapeHtml(schedule.id)}" value="off" data-schedule-field="floodlights" ${floodlightAction === "off" ? "checked" : ""}>Turn off</label></span><small data-network-help>${escapeHtml(homeNetworkMessage(schedule, currentHomeNetwork, currentNetworkState))}</small></div>
+        <div class="field full">Floodlights <span class="radio-row" role="radiogroup" aria-label="Floodlights"><label class="radio-pill"><input type="radio" name="floodlights-${escapeHtml(schedule.id)}" value="on_home_network" data-floodlight-network ${floodlightAction === "on_home_network" ? "checked" : ""}><span>Turn on if on home network</span></label><label class="radio-pill"><input type="radio" name="floodlights-${escapeHtml(schedule.id)}" value="on" data-schedule-field="floodlights" ${floodlightAction === "on" ? "checked" : ""}>Turn on</label><label class="radio-pill"><input type="radio" name="floodlights-${escapeHtml(schedule.id)}" value="off" data-schedule-field="floodlights" ${floodlightAction === "off" ? "checked" : ""}>Turn off</label></span><small data-network-help>${escapeHtml(networkMessage(schedule))}</small></div>
         <div class="field full">System appearance<span class="radio-row appearance-options" role="radiogroup" aria-label="System appearance"><label class="radio-pill"><input type="radio" name="appearance-${escapeHtml(schedule.id)}" value="unchanged" data-schedule-field="systemAppearance" ${systemAppearance === "unchanged" ? "checked" : ""}>Leave unchanged</label><label class="radio-pill"><input type="radio" name="appearance-${escapeHtml(schedule.id)}" value="light" data-schedule-field="systemAppearance" ${systemAppearance === "light" ? "checked" : ""}>Light</label><label class="radio-pill"><input type="radio" name="appearance-${escapeHtml(schedule.id)}" value="dark" data-schedule-field="systemAppearance" ${systemAppearance === "dark" ? "checked" : ""}>Dark</label></span></div>
-        <label class="field full">Optional shell command<textarea data-schedule-field="shellCommand" placeholder="shortcuts run 'Wind Down'">${escapeHtml(schedule.shellCommand)}</textarea></label>
+        ${isMobile ? (schedule.macCommand ? '<small class="field full">Also runs a Mac command</small>' : "") : `<label class="field full">Optional shell command<textarea data-schedule-field="shellCommand" placeholder="shortcuts run 'Wind Down'">${escapeHtml(schedule.shellCommand)}</textarea></label>
         <label class="check-pill administrator-check"><input type="checkbox" data-schedule-field="runAsAdministrator" ${schedule.runAsAdministrator ? "checked" : ""}>Run unattended as administrator</label>
-        ${approvalControls}
+        ${approvalControls}`}
       </div>
-      <div class="warning">${warning} Only approve commands you trust. Referenced script files can change without reapproval.</div>
-      <button class="secondary" data-test-schedule="${escapeHtml(schedule.id)}">Test automation now</button>
+      ${isMobile ? "" : `<div class="warning">${warning} Only approve commands you trust. Referenced script files can change without reapproval.</div>
+      <button class="secondary" data-test-schedule="${escapeHtml(schedule.id)}">Test automation now</button>`}
     </article>`;
   }).join("") : '<div class="empty">No automations yet. Add one with ＋.</div>';
   sizeShellCommandInputs();
@@ -733,7 +747,7 @@ async function refreshPrivilegedService() {
 }
 
 function refreshScheduleAvailability() {
-  if (isMobile || document.hidden) return;
+  if (document.hidden) return;
   if (!settings) return;
   document.querySelectorAll("[data-schedule-pause-status]").forEach((status) => {
     const schedule = settings.schedules[Number(status.dataset.schedulePauseStatus)];
@@ -1111,7 +1125,7 @@ document.addEventListener("click", async (event) => {
   const fingerprint = await refreshHomeNetwork();
   if (networkSelections.get(schedule.id) !== selection || !settings.schedules.includes(schedule)) return;
   if (!fingerprint) {
-    setStatus(homeNetworkMessage(schedule, currentHomeNetwork, currentNetworkState), "error");
+    setStatus(networkMessage(schedule), "error");
     renderSchedules();
     return;
   }
@@ -1494,7 +1508,7 @@ refreshEffectState();
 
 $("#quit-button").addEventListener("click", () => call("quit_app"));
 
-const pageOrder = isMobile ? ["controller-page", "settings-page"] : ["controller-page", "shortcuts-page", "automations-page", "settings-page"];
+const pageOrder = isMobile ? ["controller-page", "automations-page", "settings-page"] : ["controller-page", "shortcuts-page", "automations-page", "settings-page"];
 // ⌘← and ⌘→ keep their usual line-start/line-end meaning inside text fields.
 const editsText = (element) => element.matches?.('textarea, [contenteditable], input:not([type="range"], [type="checkbox"], [type="radio"], [type="button"])');
 
@@ -1530,7 +1544,7 @@ await refreshPrivilegedService();
 renderAll();
 const requestedPage = new URLSearchParams(location.search).get("page");
 if (requestedPage === "presets") showPage("settings-page");
-else if ((isMobile ? ["settings"] : ["shortcuts", "automations", "settings"]).includes(requestedPage)) showPage(`${requestedPage}-page`);
+else if ((isMobile ? ["automations", "settings"] : ["shortcuts", "automations", "settings"]).includes(requestedPage)) showPage(`${requestedPage}-page`);
 
 prepareMobile();
 
@@ -1547,3 +1561,4 @@ sync = await createSync({
   executeFloodlights:({on,offAfterSeconds})=>call("set_floodlights",{on,offAfterSeconds}),
   floodlightAccount:demoMode ? {} : isMobile ? floodlightLogin : {load:()=>call("floodlight_credentials")},
 });
+renderSchedules();

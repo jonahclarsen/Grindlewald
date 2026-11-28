@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {SyncModel,mergeRecords} from '../src/sync-model.js';
 import worker,{Room} from '../relay-worker/worker.js';
-const settings=()=>({devices:[{name:'Test lamp',identifier:'SYNTHETIC-MAC-ID',profile:'h6005',enabled:true}],presets:[{name:'Evening',mode:'color',value:'#ff0000',brightness:0.4}],schedules:[{shellCommand:'private-local-command'}]});
+const automation=(extra={})=>({id:'synthetic-automation',name:'Night',time:'20:00',runOnUse:false,runOnUseAfter:'',enabled:true,lights:[],allLights:true,preset:'',floodlights:'unchanged',floodlightNetwork:null,systemAppearance:'unchanged',shellCommand:'',runAsAdministrator:false,privilegedApprovedCommand:'',privilegedApprovedAt:'',...extra});
+const settings=()=>({devices:[{name:'Test lamp',identifier:'SYNTHETIC-MAC-ID',profile:'h6005',enabled:true}],presets:[{name:'Evening',mode:'color',value:'#ff0000',brightness:0.4}],schedules:[automation({shellCommand:'private-local-command'})]});
 let sequence=0;
 const model=(platform,stored)=>new SyncModel(platform,stored,()=>`test-${++sequence}`);
 test('pairing preserves local automation and cross-platform light addresses',()=>{
@@ -29,12 +30,12 @@ test('offline edits, deletes, retries and restart converge without resurrection'
  assert.equal(restarted.materialize(as).devices[0].name,'Renamed');
  assert.deepEqual(mergeRecords(b.state.records,b.state.records),b.state.records);
 });
-test('relay exchanges two clients and rejects automations or unauthenticated requests',async()=>{
+test('relay exchanges two clients and rejects shell commands or unauthenticated requests',async()=>{
  const values=new Map(); const storage={get:async k=>values.get(k),put:async(k,v)=>values.set(k,v),transaction:async fn=>fn(storage)};
  const room=new Room({storage});const env={ROOMS:{idFromName:x=>x,get:()=>room}};
  assert.equal((await worker.fetch(new Request('https://example.test/sync',{method:'POST'}),env)).status,401);
  const a=model('macos');a.capture(settings());
- const request=records=>new Request('https://example.test/sync',{method:'POST',headers:{Authorization:'Bearer '+'a'.repeat(64)},body:JSON.stringify({records})});
+ const request=records=>new Request('https://example.test/sync',{method:'POST',headers:{Authorization:'Bearer '+'a'.repeat(64)},body:JSON.stringify({records,automations:true})});
  assert.equal((await worker.fetch(request(a.state.records),env)).status,200);
  const response=await (await worker.fetch(request({}),env)).json();assert.deepEqual(response.records,a.state.records);
  const invalid=structuredClone(a.state.records);Object.values(invalid)[0].value.shellCommand='no';
@@ -66,13 +67,13 @@ test('deleting a duplicate offline addition does not reveal the hidden duplicate
  const merged=a.materialize(settings());assert.equal(merged.presets.length,1);
  merged.presets=[];a.capture(merged);assert.equal(a.materialize(merged).presets.length,0);
 });
-test('remote renames update local automation references without sharing automations',()=>{
- const initial=settings();initial.schedules=[{preset:'Evening',lights:['Test lamp'],shellCommand:'private'}];
+test('remote renames update automation references without sharing shell commands',()=>{
+ const initial=settings();initial.schedules=[automation({preset:'Evening',lights:['Test lamp'],allLights:false,shellCommand:'private'})];
  const desktop=model('macos');desktop.capture(initial);
  const phone=model('android');phone.merge(desktop.state.records);const mobile=phone.materialize({devices:[],presets:[],schedules:[]});
  phone.renamePreset('Evening','Night');mobile.presets[0].name='Night';mobile.devices[0].name='Room';phone.capture(mobile);
  desktop.merge(phone.state.records);const updated=desktop.materialize(initial);
- assert.deepEqual(updated.schedules,[{preset:'Night',lights:['Room'],shellCommand:'private'}]);
+ assert.deepEqual(updated.schedules.map(({preset,lights,shellCommand})=>({preset,lights,shellCommand})),[{preset:'Night',lights:['Room'],shellCommand:'private'}]);
  assert.ok(!JSON.stringify(phone.state.records).includes('shellCommand'));
 });
 test('unpaired identifiers survive native uppercase normalization and restart',()=>{
@@ -84,7 +85,7 @@ test('unpaired identifiers survive native uppercase normalization and restart',(
  assert.equal(restored.materialize(mobile).devices.length,1);
 });
 test('one light added separately on each platform merges by its advertised address suffix',()=>{
- const macSettings={devices:[{name:'ihoment_H6005_1A2B',identifier:'SYNTHETIC-MAC-UUID',profile:'h6005',enabled:true}],presets:[],schedules:[{lights:['ihoment_H6005_1A2B']}]};
+ const macSettings={devices:[{name:'ihoment_H6005_1A2B',identifier:'SYNTHETIC-MAC-UUID',profile:'h6005',enabled:true}],presets:[],schedules:[automation({lights:['ihoment_H6005_1A2B'],allLights:false})]};
  const desktop=model('macos');desktop.capture(macSettings);
  const phone=model('android');phone.capture({devices:[{name:'Room',identifier:'00:11:22:33:1A:2B',profile:'h6005',enabled:false}],presets:[]});
  desktop.merge(phone.state.records);phone.merge(desktop.state.records);
@@ -94,7 +95,7 @@ test('one light added separately on each platform merges by its advertised addre
  const mac=desktop.materialize(macSettings),android=phone.materialize({devices:[],presets:[]});
  assert.deepEqual(mac.devices,[{name:'Room',profile:'h6005',enabled:true,identifier:'SYNTHETIC-MAC-UUID'}]);
  assert.deepEqual(android.devices,[{name:'Room',profile:'h6005',enabled:true,identifier:'00:11:22:33:1A:2B'}]);
- assert.deepEqual(mac.schedules,[{lights:['Room']}]);
+ assert.deepEqual(mac.schedules[0].lights,['Room']);
  assert.equal(desktop.combineDuplicates(),false);
 });
 test('discovery pairs a renamed light synced from the other platform',()=>{
@@ -132,4 +133,67 @@ test('each platform keeps its own light order through sync',()=>{
  assert.deepEqual(desktop.materialize(lights(['B','A','C','D'])).devices.map(device=>device.name),['B','A','C','D']);
  phone.merge(desktop.state.records);
  assert.deepEqual(phone.materialize(mobile).devices.map(device=>device.name),['C','A','B','D']);
+});
+
+const roundTrip=(from,to)=>to.merge(from.state.records);
+test('Android edits and adds the Mac automations while shell commands and approvals stay on the Mac',()=>{
+ const local=settings();local.schedules[0].runAsAdministrator=true;local.schedules[0].privilegedApprovedCommand='private-local-command';
+ const desktop=model('macos');desktop.capture(local);
+ const phone=model('android');roundTrip(desktop,phone);
+ const mobile=phone.materialize({devices:[],presets:[],schedules:[]});
+ assert.equal(mobile.schedules[0].macCommand,true);
+ assert.equal(mobile.schedules[0].shellCommand,'');
+ mobile.schedules[0].enabled=false;mobile.schedules[0].time='21:15';
+ mobile.schedules.push(automation({id:'phone-made',name:'Morning',time:'07:00',preset:'Evening'}));
+ phone.capture(mobile);
+ assert.ok(!JSON.stringify(phone.state.records).includes('private-local-command'));
+ roundTrip(phone,desktop);
+ const mac=desktop.materialize(local);
+ assert.deepEqual(mac.schedules.map(({id,time,enabled,shellCommand,privilegedApprovedCommand})=>({id,time,enabled,shellCommand,privilegedApprovedCommand})),[
+  {id:'synthetic-automation',time:'21:15',enabled:false,shellCommand:'private-local-command',privilegedApprovedCommand:'private-local-command'},
+  {id:'phone-made',time:'07:00',enabled:true,shellCommand:'',privilegedApprovedCommand:''},
+ ]);
+ assert.ok(!('macCommand' in mac.schedules[0]));
+ // Materializing what was just merged writes nothing back.
+ const clocks=[desktop.state.clock,phone.state.clock];
+ desktop.capture(mac);phone.capture(phone.materialize(mobile));
+ assert.deepEqual([desktop.state.clock,phone.state.clock],clocks);
+});
+test('only the Mac removes an automation that runs one of its commands',()=>{
+ const local=settings();local.schedules.push(automation({id:'lights-only',name:'Lights'}));
+ const desktop=model('macos');desktop.capture(local);
+ const phone=model('android');roundTrip(desktop,phone);
+ const mobile=phone.materialize({devices:[],presets:[],schedules:[]});
+ mobile.schedules=[];phone.capture(mobile);
+ roundTrip(phone,desktop);
+ const mac=desktop.materialize(local);
+ assert.deepEqual(mac.schedules.map(schedule=>schedule.id),['synthetic-automation']);
+ roundTrip(desktop,phone);
+ assert.deepEqual(phone.materialize(mobile).schedules.map(schedule=>schedule.id),['synthetic-automation']);
+});
+test('a deleted preset and a legacy Wi-Fi name never reach the relay or the Mac settings',async()=>{
+ const {validRecord}=await import('../relay-worker/worker.js');
+ const local=settings();local.schedules[0].floodlights='on_home_network';local.schedules[0].floodlightNetwork='My Wi-Fi';
+ const desktop=model('macos');desktop.capture(local);
+ const record=desktop.state.records['synthetic-automation'];
+ assert.equal(record.value.floodlightNetwork,null);
+ assert.ok(validRecord('synthetic-automation',record));
+ assert.ok(!validRecord('synthetic-automation',{...record,value:{...record.value,shellCommand:'rm -rf ~'}}));
+ assert.ok(!validRecord('synthetic-automation',{...record,value:{...record.value,time:'25:00'}}));
+ const phone=model('android');roundTrip(desktop,phone);
+ const mobile=phone.materialize({devices:[],presets:[],schedules:[]});
+ mobile.schedules[0].preset='Evening';phone.capture(mobile);
+ mobile.presets=[];desktop.capture({...local,presets:[]});
+ roundTrip(phone,desktop);
+ assert.equal(desktop.materialize({...local,presets:[]}).schedules[0].preset,'');
+});
+test('the relay hides automations from apps that predate them',async()=>{
+ const values=new Map(); const storage={get:async k=>values.get(k),put:async(k,v)=>values.set(k,v),transaction:async fn=>fn(storage)};
+ const room=new Room({storage});const env={ROOMS:{idFromName:x=>x,get:()=>room}};
+ const desktop=model('macos');desktop.capture(settings());
+ const request=body=>worker.fetch(new Request('https://example.test/sync',{method:'POST',headers:{Authorization:'Bearer '+'a'.repeat(64)},body:JSON.stringify(body)}),env);
+ assert.equal((await request({records:desktop.state.records,automations:true})).status,200);
+ const kinds=async body=>Object.values((await (await request(body)).json()).records).map(record=>record.kind).sort();
+ assert.deepEqual(await kinds({records:{}}),['devices','presets']);
+ assert.deepEqual(await kinds({records:{},automations:true}),['automations','devices','presets']);
 });

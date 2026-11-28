@@ -4,10 +4,11 @@ export function prepareMobile() {
   if (!isMobile) return;
   const service = document.querySelector('.privileged-service-card');
   service?.previousElementSibling?.remove(); service?.remove();
-  for (const selector of ['#automations-page', '[data-page="automations-page"]', '#shortcuts-page', '[data-page="shortcuts-page"]', '#service-notice', '#quit-button', '#remove-schedule-dialog', 'nav kbd']) {
+  for (const selector of ['#shortcuts-page', '[data-page="shortcuts-page"]', '#service-notice', '#quit-button', 'nav kbd']) {
     document.querySelectorAll(selector).forEach(node => node.remove());
   }
   document.querySelector('#mobile-settings').hidden = false;
+  document.querySelector('#automations-page .page-copy').textContent = 'These run on your Mac.';
   document.querySelector('#preset-editor').previousElementSibling.textContent = 'Your saved colors.';
   document.querySelector('#discovered-devices').previousElementSibling.textContent = 'Discover nearby lights or pair a synced light.';
 }

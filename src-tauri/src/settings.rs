@@ -102,6 +102,9 @@ pub struct Schedule {
     pub privileged_approved_command: String,
     #[serde(default)]
     pub privileged_approved_at: String,
+    /// Android only: the Mac runs a shell command for this automation, which Android never sees.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mac_command: bool,
 }
 
 impl Schedule {
@@ -751,6 +754,7 @@ mod tests {
                 run_as_administrator: false,
                 privileged_approved_command: String::new(),
                 privileged_approved_at: String::new(),
+                mac_command: false,
             }],
             ..Settings::default()
         };

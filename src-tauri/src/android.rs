@@ -1,4 +1,5 @@
-//! Android exposes lighting and settings only. No scheduler, shell, or helper commands.
+//! Android exposes lighting, settings, and editing of the Mac's synced automations.
+//! No scheduler, shell, or helper commands: automations run only on the Mac.
 use crate::{ble::DiscoveredDevice, command::ControlCommand, settings::Settings, state::SharedState};
 use jni::{EnvUnowned, JavaVM, errors::{Error, ThrowRuntimeExAndDefault}, jni_sig, jni_str,
     objects::{Global, JClass, JString, JValue}, strings::JNIString};
@@ -35,11 +36,18 @@ async fn mobile_action(action: String) -> Result<String, String> {
 }
 #[tauri::command]
 fn get_settings(state: tauri::State<'_, SharedState>) -> Result<Settings, String> {
-    let mut settings = state.load_settings()?; settings.schedules.clear(); Ok(settings)
+    state.load_settings()
 }
 #[tauri::command]
 fn save_settings(mut settings: Settings, state: tauri::State<'_, SharedState>) -> Result<(), String> {
-    settings.schedules.clear(); state.save_settings(&settings)
+    // Synced automations are edited here but run only on the Mac, which keeps their commands.
+    for schedule in &mut settings.schedules {
+        schedule.shell_command.clear();
+        schedule.run_as_administrator = false;
+        schedule.privileged_approved_command.clear();
+        schedule.privileged_approved_at.clear();
+    }
+    state.save_settings(&settings)
 }
 fn bluetooth_permission() -> Result<(), String> {
     let message = mobile_call("action", "bluetooth")?;

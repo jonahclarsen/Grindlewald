@@ -28,8 +28,8 @@ async function until(expression) {
 }
 try {
  await until(`document.querySelector('#mobile-settings')?.hidden === false`);
- assert.equal(await evaluate(`document.querySelectorAll('nav [data-page]').length`),2);
- assert.equal(await evaluate(`document.querySelector('#automations-page')===null`),true);
+ assert.equal(await evaluate(`document.querySelectorAll('nav [data-page]').length`),3);
+ assert.equal(await evaluate(`document.querySelector('#shortcuts-page')===null`),true);
  await evaluate(`document.querySelector('[data-page="settings-page"]').click()`);
  if(process.argv[2]==='prepare') {
   await until(`!!document.querySelector('#sync-status').textContent`);

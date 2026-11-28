@@ -30,10 +30,35 @@ export function mergeRecords(left, right) {
 }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const key = (kind, value) => kind === 'devices' ? value.identifier : value.name;
+// Automations run only on the Mac, but both platforms edit them. Shell commands
+// and root approvals never leave the Mac; macCommand only says one exists.
+const MAC_ONLY = {shellCommand:'', runAsAdministrator:false, privilegedApprovedCommand:'', privilegedApprovedAt:''};
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+// Values the relay would reject (such as a legacy Wi-Fi name) are left out.
+export function sharedAutomation(schedule, platform, existing) {
+  return {
+    name:String(schedule.name).slice(0, 100), time:schedule.time, runOnUse:Boolean(schedule.runOnUse),
+    runOnUseAfter:TIME.test(schedule.runOnUseAfter) ? schedule.runOnUseAfter : '',
+    enabled:schedule.enabled !== false, disabledUntil:Number.isFinite(schedule.disabledUntil) ? Math.round(schedule.disabledUntil) : null,
+    lights:(schedule.lights ?? []).filter(name => name.length <= 100).slice(0, 64), allLights:schedule.allLights ?? !schedule.lights?.length,
+    preset:schedule.preset ?? '', floodlights:schedule.floodlights ?? 'unchanged',
+    floodlightNetwork:/^router-sha256:[0-9a-f]{64}$/.test(schedule.floodlightNetwork ?? '') ? schedule.floodlightNetwork : null,
+    systemAppearance:schedule.systemAppearance ?? 'unchanged',
+    macCommand:platform === 'macos' ? Boolean(schedule.shellCommand?.trim()) : Boolean(existing?.macCommand),
+  };
+}
+function localAutomation(id, value, mine, platform) {
+  const {macCommand, disabledUntil, ...shared} = structuredClone(value);
+  const schedule = {...MAC_ONLY, ...mine, ...shared, id};
+  if (disabledUntil == null) delete schedule.disabledUntil; else schedule.disabledUntil = disabledUntil;
+  if (platform === 'android') schedule.macCommand = macCommand;
+  return schedule;
+}
 export class SyncModel {
   constructor(platform, stored = {}, randomId = () => crypto.randomUUID()) {
     this.platform = platform; this.randomId = randomId;
     this.state = {actor:randomId(), clock:0, records:{}, baseline:{devices:[],presets:[]}, ids:{devices:{},presets:{}}, ...structuredClone(stored)};
+    this.state.baseline.automations ??= [];
   }
   write(id, kind, value, extra = {}) {
     this.state.records[id] = {kind, value, clock:++this.state.clock, actor:this.state.actor, ...extra};
@@ -76,6 +101,33 @@ export class SyncModel {
       }
       this.state.baseline[kind] = structuredClone(settings[kind]);
     }
+    if (Array.isArray(settings.schedules)) this.captureAutomations(settings.schedules);
+  }
+  captureAutomations(schedules) {
+    const previous = this.state.baseline.automations;
+    const current = schedules.map(schedule => ({id:schedule.id, value:sharedAutomation(schedule, this.platform, this.state.records[schedule.id]?.value)}));
+    for (const {id, value} of current) {
+      if (!same(previous.find(item => item.id === id)?.value, value)) this.write(id, 'automations', value);
+    }
+    for (const {id} of previous) if (!current.some(item => item.id === id)) this.write(id, 'automations', null);
+    this.state.baseline.automations = current;
+  }
+  materializeAutomations(schedules) {
+    const result = [];
+    for (const schedule of schedules) {
+      const record = this.state.records[schedule.id];
+      if (record?.kind !== 'automations') result.push(schedule); // Not captured yet, as while pairing.
+      else if (record.value) result.push(localAutomation(schedule.id, record.value, schedule, this.platform));
+      else if (this.platform === 'macos' && schedule.shellCommand?.trim()) {
+        // Only the Mac removes an automation that runs one of its commands.
+        this.write(schedule.id, 'automations', sharedAutomation(schedule, this.platform));
+        result.push(schedule);
+      }
+    }
+    for (const [id, record] of Object.entries(this.state.records).sort(([a],[b]) => a.localeCompare(b))) {
+      if (record.kind === 'automations' && record.value && !schedules.some(schedule => schedule.id === id)) result.push(localAutomation(id, record.value, undefined, this.platform));
+    }
+    return result;
   }
   merge(records) {
     this.state.records = mergeRecords(this.state.records, records);
@@ -94,9 +146,8 @@ export class SyncModel {
   materialize(settings) {
     const previousIds = this.state.ids;
     const result = {...settings, devices:[], presets:[]};
-    // Rewrite local automation references just as a rename in Settings does;
-    // automation contents never enter the shared records.
-    if (settings.schedules) result.schedules = settings.schedules.map(schedule => {
+    // Rewrite automation references just as a rename in Settings does.
+    if (settings.schedules) result.schedules = this.materializeAutomations(settings.schedules).map(schedule => {
       const presetId = previousIds.presets[schedule.preset];
       const preset = presetId ? this.state.records[presetId] : undefined;
       const lights = (schedule.lights ?? []).flatMap(name => {
@@ -109,7 +160,7 @@ export class SyncModel {
     });
     this.state.ids = {devices:{},presets:{}};
     for (const [id, record] of Object.entries(this.state.records).sort(([a],[b]) => a.localeCompare(b))) {
-      if (!record.value) continue;
+      if (!record.value || record.kind === 'automations') continue;
       const value = record.kind === 'devices' ? {
         name:record.value.name, profile:record.value.profile, enabled:record.value.enabled,
         identifier:record.value.addresses[this.platform] ?? `UNPAIRED-${id.toUpperCase()}`,
@@ -124,7 +175,16 @@ export class SyncModel {
     const rank = new Map(settings.devices.map((device, index) => [this.resolveId(previousIds.devices[device.identifier]), index]));
     const rankOf = device => rank.get(this.state.ids.devices[device.identifier]) ?? Infinity;
     result.devices.sort((a, b) => rankOf(a) - rankOf(b));
-    this.state.baseline = {devices:structuredClone(result.devices),presets:structuredClone(result.presets)};
+    if (result.schedules) {
+      // A preset deleted on one device while the other chose it leaves no preset.
+      for (const schedule of result.schedules) if (schedule.preset && !result.presets.some(preset => preset.name === schedule.preset)) schedule.preset = '';
+      // The baseline is what the records hold, so a local rewrite is captured next.
+      this.state.baseline.automations = result.schedules.flatMap(({id}) => {
+        const value = this.state.records[id]?.kind === 'automations' && this.state.records[id].value;
+        return value ? [{id, value:sharedAutomation(value, 'android', value)}] : [];
+      });
+    }
+    this.state.baseline = {...this.state.baseline, devices:structuredClone(result.devices), presets:structuredClone(result.presets)};
     return result;
   }
   // Records learn their hardware hint from discovery. A discovered light that

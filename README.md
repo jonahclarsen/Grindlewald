@@ -239,7 +239,7 @@ No device identifier, credential, API key, user automation, or personal filesyst
 ## Android and sync
 
 Install `grindlewald-arm64.apk` from [Releases](https://github.com/jonahclarsen/Grindlewald/releases).
-Android has Control and Settings only. It uses the same Rust Bluetooth packet encoder,
+Android has Control, Automations, and Settings. It uses the same Rust Bluetooth packet encoder,
 connection pacing, presets, and effects as desktop. Allow **Nearby devices** when
 Discover or a light control first requests it (Location permission on Android 11 and older).
 Effects stream while the app is running; Android may suspend the process in the background.
@@ -249,7 +249,15 @@ device and choose **Pair**. Lights and presets sync automatically after edits an
 launch/resume. Offline edits are retained and merged on reconnection; deletions have
 tombstones so an offline device cannot restore them accidentally. Conflicting edits
 to the same record resolve deterministically. Colors currently selected, connection
-preferences, automations, shell commands, and helper approvals remain local.
+preferences, shell commands, and helper approvals remain local.
+
+Automations sync too, but run only on the Mac. On a paired phone, **Automations**
+turns them on or off, pauses them, and edits their time, preset, lights, floodlights,
+and system appearance; changes reach the Mac the next time it syncs, every few seconds
+while Grindlewald runs. Shell commands and root approvals never leave the Mac; the phone
+only shows **Also runs a Mac command**, and such an automation can be removed only on the
+Mac. **Turn on if on home network** uses the home network the Mac saved. Test automations
+on the Mac.
 
 Bluetooth addresses differ between macOS and Android. On the new device, choose
 **Discover**: a light synced from the other device pairs automatically, matched by the
