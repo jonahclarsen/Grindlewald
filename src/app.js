@@ -1099,6 +1099,9 @@ document.addEventListener("input", (event) => {
     sizeShellCommandInput(event.target);
   }
   if (event.target.matches(".device-name-input")) sizeNameInput(event.target);
+  if (event.target.matches('[data-preset-index] input[data-preset-field="brightness"]')) {
+    event.target.closest("label").querySelector("span").textContent = `${event.target.value}%`;
+  }
   if (!event.target.hasAttribute("data-schedule-name-input")) return;
   const card = event.target.closest("[data-schedule-index]");
   const schedule = settings.schedules[Number(card.dataset.scheduleIndex)];

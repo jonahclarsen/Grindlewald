@@ -45,6 +45,11 @@ try {
   await page.locator('#preset-editor [data-expand-editor]').last().click();
   await page.locator('[data-preset-field="name"]').last().fill('CI palette');
   await page.locator('[data-preset-field="name"]').last().press('Tab');
+  // Brightness label follows the slider while dragging, before it is released.
+  const presetBrightness=page.locator('#preset-editor [data-preset-field="brightness"]').last();
+  await presetBrightness.evaluate(input=>{input.value='73';input.dispatchEvent(new Event('input',{bubbles:true}));});
+  assert.equal(await presetBrightness.evaluate(input=>input.closest('label').querySelector('span').textContent),'73%');
+  await presetBrightness.dispatchEvent('change');
   await page.locator('[data-page="controller-page"]').click();
   await page.locator('#quick-presets button').filter({hasText:'CI palette'}).click();
   await page.locator('[data-page="settings-page"]').click();
