@@ -135,6 +135,19 @@ pub struct ShortcutButton {
     pub run_as_administrator: bool,
     #[serde(default)]
     pub privileged_approved_command: String,
+    /// The `ShortcutGroup` id this button is listed under; empty for none.
+    #[serde(default)]
+    pub group: String,
+}
+
+/// A colored heading on the Shortcuts page.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
 }
 
 impl ShortcutButton {
@@ -184,6 +197,8 @@ pub struct Settings {
     pub schedules: Vec<Schedule>,
     #[serde(default)]
     pub shortcuts: Vec<ShortcutButton>,
+    #[serde(default)]
+    pub shortcut_groups: Vec<ShortcutGroup>,
 }
 
 fn default_color() -> String {
@@ -259,6 +274,7 @@ impl Default for Settings {
             ],
             schedules: Vec::new(),
             shortcuts: Vec::new(),
+            shortcut_groups: Vec::new(),
         }
     }
 }
@@ -376,6 +392,15 @@ impl Settings {
             }
             if !job_ids.insert(shortcut.id.as_str()) {
                 return Err(format!("shortcut {:?} reuses an ID", shortcut.name));
+            }
+        }
+        let mut group_ids = HashSet::new();
+        for group in &self.shortcut_groups {
+            if group.id.is_empty() || !group_ids.insert(group.id.as_str()) {
+                return Err(format!("shortcut group {:?} needs a unique ID", group.name));
+            }
+            if !group.color.is_empty() {
+                crate::protocol::parse_hex_color(&group.color)?;
             }
         }
         Ok(())
@@ -575,6 +600,17 @@ mod tests {
         };
         save(&path, &settings).unwrap();
         assert_eq!(load(&path).unwrap(), settings);
+        settings.shortcut_groups.push(ShortcutGroup {
+            id: "mac".into(),
+            name: "Mac".into(),
+            color: "#0a84ff".into(),
+        });
+        settings.shortcuts[0].group = "mac".into();
+        save(&path, &settings).unwrap();
+        assert_eq!(load(&path).unwrap(), settings);
+        settings.shortcut_groups[0].color = "blue".into();
+        assert!(settings.validate().is_err());
+        settings.shortcut_groups[0].color = "#0a84ff".into();
         settings.shortcuts[0].id = "../x".into();
         assert!(settings.validate().is_err());
         settings.shortcuts[0].id = "shared".into();

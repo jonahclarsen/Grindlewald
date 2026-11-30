@@ -15,7 +15,7 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch();
 try {
  for(const mobile of [false,true]) {
-  const context=await browser.newContext({viewport:mobile?{width:393,height:852}:{width:480,height:650},...(mobile?{userAgent:'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36',isMobile:true,hasTouch:true}:{})});
+  const context=await browser.newContext({viewport:mobile?{width:393,height:852}:{width:528,height:715},...(mobile?{userAgent:'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36',isMobile:true,hasTouch:true}:{})});
   const page=await context.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   await page.locator('#quick-presets button').first().waitFor();
@@ -67,11 +67,12 @@ try {
    await page.locator('#add-schedule').click();
    await page.keyboard.press('Meta+2');
    await page.locator('[data-run-shortcut="demo-lid"]').click();
-   await page.locator('#status').filter({hasText:'Lid closed: stay awake done'}).waitFor();
+   await page.locator('#status').filter({hasText:'Lid closed: stay on done'}).waitFor();
    assert.equal(await page.locator('#shortcut-approval').isHidden(),true);
    await page.locator('#edit-shortcuts').click();
    await page.locator('#add-shortcut').click();
-   assert.equal(await page.locator('.shortcut-editor').count(),4);
+   assert.equal(await page.locator('.shortcut-editor').count(),1);
+   assert.equal(await page.locator('#shortcut-list .shortcut-button').count(),4);
   }
   assert.deepEqual(errors,[]);
   await context.close();

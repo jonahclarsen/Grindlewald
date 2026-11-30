@@ -9,7 +9,7 @@ import { homeNetworkMessage } from "./home-network.js";
 import { makeSortable } from "./sortable.js";
 import { bindLightPicker, controlTarget, controlledDevices, lightPickerHtml, loadDeselected, renameDeselected, storeDeselected, withControlTarget } from "./light-picker.js";
 import { createErrorPanel, createStatusReporter, summarizeError } from "./errors.js";
-import { needsApproval, newShortcut, pendingApprovals } from "./shortcuts.js";
+import { GROUP_COLORS, needsApproval, newShortcut, pendingApprovals, reorderFromLayout, shortcutSections } from "./shortcuts.js";
 import { defaultRunOnUseAfter, disableScheduleFor, isScheduleEnabled, runOnUseError, schedulePauseLabel, sortedScheduleEntries, usesAllLights } from "./schedules.js";
 
 const invoke = window.__TAURI__?.core?.invoke;
@@ -36,10 +36,15 @@ const demoSettings = {
     { name: "nighttimedark", mode: "color", value: "#ff4500", brightness: 0.03 },
     { name: "crashtime", mode: "color", value: "#ff4500", brightness: 0 },
   ],
+  shortcutGroups: [
+    { id: "demo-mac", name: "Mac", color: "#0a84ff" },
+    { id: "demo-vlc", name: "Close VLC in", color: "#30d158" },
+  ],
   shortcuts: [
-    { id: "demo-low-power", name: "Low Power Mode on", command: "pmset -a lowpowermode 1", runAsAdministrator: true, privilegedApprovedCommand: "pmset -a lowpowermode 1" },
-    { id: "demo-lid", name: "Lid closed: stay awake", command: "pmset -a disablesleep 1", runAsAdministrator: true, privilegedApprovedCommand: "" },
-    { id: "demo-vlc", name: "Close VLC in 5m", command: "sleep 2; osascript -e 'quit app \"VLC\"'", runAsAdministrator: false, privilegedApprovedCommand: "" },
+    { id: "demo-low-power", name: "Low Power on", command: "pmset -a lowpowermode 1", runAsAdministrator: true, privilegedApprovedCommand: "pmset -a lowpowermode 1", group: "demo-mac" },
+    { id: "demo-lid", name: "Lid closed: stay on", command: "pmset -a disablesleep 1", runAsAdministrator: true, privilegedApprovedCommand: "", group: "demo-mac" },
+    { id: "demo-vlc-2", name: "2m", command: "sleep 2; osascript -e 'quit app \"VLC\"'", runAsAdministrator: false, privilegedApprovedCommand: "", group: "demo-vlc" },
+    { id: "demo-vlc-5", name: "5m", command: "sleep 5; osascript -e 'quit app \"VLC\"'", runAsAdministrator: false, privilegedApprovedCommand: "", group: "demo-vlc" },
   ],
   schedules: [
     { id: "demo-evening", name: "Evening wind-down", time: "21:30", enabled: true, lights: ["Studio lamp", "Bedroom"], preset: "eveningtime", floodlights: "off", shellCommand: "shortcuts run 'Wind Down'", runAsAdministrator: true, privilegedApprovedCommand: "shortcuts run 'Wind Down'", privilegedApprovedAt: "2026-09-04T08:00:00-07:00" },
@@ -82,6 +87,7 @@ const automationEditors = createAutomationEditorState();
 let windowFocused = document.hasFocus();
 let approvingPrivilegedJob = false;
 let editingShortcuts = false;
+let expandedShortcut = null;
 let approvingShortcuts = null;
 const runningShortcuts = new Set();
 let privilegedService = demoMode
@@ -644,28 +650,59 @@ function renderSchedules() {
 const boltIcon = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7Z"/></svg>';
 const lockIcon = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
 
+const chevronIcon = '<svg class="disclosure ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>';
+const removeIcon = '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+
+function shortcutTile(shortcut, color) {
+  const icon = needsApproval(shortcut) ? lockIcon : shortcut.runAsAdministrator ? boltIcon : "";
+  const action = editingShortcuts ? `data-expand-shortcut="${escapeHtml(shortcut.id)}"` : `data-run-shortcut="${escapeHtml(shortcut.id)}"`;
+  return `<button class="preset-chip shortcut-button" ${action} data-shortcut-id="${escapeHtml(shortcut.id)}" aria-busy="${runningShortcuts.has(shortcut.id)}" title="${escapeHtml(shortcut.command)}" ${color ? `style="--group:${escapeHtml(color)}"` : ""}>${icon}<span>${escapeHtml(shortcut.name || "Untitled")}</span>${editingShortcuts ? chevronIcon : ""}</button>`;
+}
+
+function shortcutEditor(shortcut, index) {
+  const groups = [{ id: "", name: "None" }, ...settings.shortcutGroups];
+  return `
+    <article class="editor-card expanded-editor shortcut-editor" data-shortcut-index="${index}" data-shortcut-id="${escapeHtml(shortcut.id)}">
+      <div class="card-title collapsible-card-title" data-collapse-shortcut><input class="device-name-input" data-shortcut-field="name" value="${escapeHtml(shortcut.name)}" aria-label="Name" spellcheck="false"><span><button class="remove-button" data-remove-shortcut="${index}">Delete</button><button class="collapse-button" data-collapse-shortcut aria-label="Collapse shortcut">${chevronIcon}</button></span></div>
+      <div class="field-grid">
+        <label class="field full">Command<textarea data-shortcut-field="command" placeholder="Shell command" spellcheck="false">${escapeHtml(shortcut.command)}</textarea></label>
+        <div class="field full">Group<span class="check-row">${groups.map((group) => `<button class="group-pill" data-set-shortcut-group="${escapeHtml(group.id)}" aria-pressed="${(shortcut.group || "") === group.id || (!group.id && !settings.shortcutGroups.some((item) => item.id === shortcut.group))}" ${group.color ? `style="--group:${escapeHtml(group.color)}"` : ""}>${escapeHtml(group.name || "Untitled")}</button>`).join("")}</span></div>
+        <span class="shortcut-root-row"><label class="check-pill"><input type="checkbox" data-shortcut-field="runAsAdministrator" ${shortcut.runAsAdministrator ? "checked" : ""}>Run as root</label>${shortcut.privilegedApprovedCommand ? `<button class="text-button" data-revoke-shortcut="${escapeHtml(shortcut.id)}">Revoke</button>` : ""}</span>
+      </div>
+    </article>`;
+}
+
+function groupHeading(group) {
+  if (!editingShortcuts) return `<h3 class="shortcut-group-heading" data-group-heading="${escapeHtml(group.id)}" style="--group:${escapeHtml(group.color || "var(--secondary)")}">${escapeHtml(group.name)}</h3>`;
+  return `<div class="shortcut-group-heading editing" data-group-heading="${escapeHtml(group.id)}" style="--group:${escapeHtml(group.color || "var(--secondary)")}">
+    <input class="device-name-input" data-group-field="name" data-group-id="${escapeHtml(group.id)}" value="${escapeHtml(group.name)}" aria-label="Group name" spellcheck="false">
+    <span class="group-colors" role="group" aria-label="Color">${GROUP_COLORS.map((color) => `<button class="group-color" data-group-color="${color}" data-group-id="${escapeHtml(group.id)}" style="--swatch:${color}" aria-label="Color ${color}" aria-pressed="${group.color === color}"></button>`).join("")}</span>
+    <button class="icon-button" data-remove-group="${escapeHtml(group.id)}" aria-label="Remove group" title="Remove group">${removeIcon}</button>
+  </div>`;
+}
+
 function renderShortcuts() {
   if (isMobile) return;
   settings.shortcuts ??= [];
+  settings.shortcutGroups ??= [];
   const list = $("#shortcut-list");
   list.classList.toggle("editing", editingShortcuts);
   $("#edit-shortcuts").textContent = editingShortcuts ? "Done" : "Edit";
   $("#edit-shortcuts").setAttribute("aria-pressed", String(editingShortcuts));
   $("#add-shortcut").hidden = !editingShortcuts;
+  $("#add-shortcut-group").hidden = !editingShortcuts;
   const pending = pendingApprovals(settings.shortcuts);
   $("#shortcut-approval").hidden = !pending.length;
   $("#shortcut-approval-message").textContent = `${pending.length} root ${pending.length === 1 ? "command needs" : "commands need"} approval`;
   $("#approve-shortcuts").disabled = Boolean(approvingShortcuts);
-  if (!settings.shortcuts.length) {
+  if (!settings.shortcuts.length && !settings.shortcutGroups.length) {
     list.innerHTML = '<div class="empty">No shortcuts yet. Press Edit, then ＋.</div>';
     return;
   }
-  list.innerHTML = settings.shortcuts.map((shortcut, index) => editingShortcuts ? `
-    <article class="editor-card shortcut-editor" data-shortcut-index="${index}">
-      <div class="card-title"><input data-shortcut-field="name" value="${escapeHtml(shortcut.name)}" aria-label="Name" spellcheck="false"><button class="remove-button" data-remove-shortcut="${index}">Remove</button></div>
-      <textarea data-shortcut-field="command" placeholder="Shell command" aria-label="Shell command" spellcheck="false">${escapeHtml(shortcut.command)}</textarea>
-      <span class="inline"><label class="check-pill"><input type="checkbox" data-shortcut-field="runAsAdministrator" ${shortcut.runAsAdministrator ? "checked" : ""}>Run as root</label>${shortcut.privilegedApprovedCommand ? `<button class="text-button" data-revoke-shortcut="${escapeHtml(shortcut.id)}">Revoke</button>` : ""}</span>
-    </article>` : `<button class="preset-chip shortcut-button" data-run-shortcut="${escapeHtml(shortcut.id)}" aria-busy="${runningShortcuts.has(shortcut.id)}" title="${escapeHtml(shortcut.command)}">${needsApproval(shortcut) ? lockIcon : shortcut.runAsAdministrator ? boltIcon : ""}<span>${escapeHtml(shortcut.name || "Untitled")}</span></button>`).join("");
+  list.innerHTML = shortcutSections(settings.shortcuts, settings.shortcutGroups).map(({ group, entries }) => (group ? groupHeading(group) : "")
+    + entries.map(({ shortcut, index }) => editingShortcuts && expandedShortcut === shortcut.id
+      ? shortcutEditor(shortcut, index)
+      : shortcutTile(shortcut, group?.color)).join("")).join("");
 }
 
 // Installs or repairs the helper if needed, then approves every pending root command with one prompt.
@@ -1024,6 +1061,39 @@ document.addEventListener("click", async (event) => {
 
   const runShortcutButton = event.target.closest("[data-run-shortcut]");
   if (runShortcutButton) return runShortcut(runShortcutButton.dataset.runShortcut);
+  const expandShortcut = event.target.closest("[data-expand-shortcut]");
+  if (expandShortcut) {
+    expandedShortcut = expandShortcut.dataset.expandShortcut;
+    renderShortcuts();
+    return;
+  }
+  const collapseShortcut = event.target.closest("[data-collapse-shortcut]");
+  if (collapseShortcut && (event.target.closest(".collapse-button") || !event.target.closest("button, input"))) {
+    expandedShortcut = null;
+    renderShortcuts();
+    return;
+  }
+  const setGroup = event.target.closest("[data-set-shortcut-group]");
+  if (setGroup) {
+    const shortcut = settings.shortcuts[Number(setGroup.closest("[data-shortcut-index]").dataset.shortcutIndex)];
+    shortcut.group = setGroup.dataset.setShortcutGroup;
+    await save(); renderShortcuts();
+    return;
+  }
+  const groupColor = event.target.closest("[data-group-color]");
+  if (groupColor) {
+    settings.shortcutGroups.find((group) => group.id === groupColor.dataset.groupId).color = groupColor.dataset.groupColor;
+    await save(); renderShortcuts();
+    return;
+  }
+  const removeGroup = event.target.closest("[data-remove-group]");
+  if (removeGroup) {
+    const id = removeGroup.dataset.removeGroup;
+    settings.shortcutGroups = settings.shortcutGroups.filter((group) => group.id !== id);
+    settings.shortcuts.forEach((shortcut) => { if (shortcut.group === id) shortcut.group = ""; });
+    await save(); renderShortcuts();
+    return;
+  }
   const removeShortcut = event.target.closest("[data-remove-shortcut]");
   if (removeShortcut) {
     const index = Number(removeShortcut.dataset.removeShortcut);
@@ -1034,6 +1104,7 @@ document.addEventListener("click", async (event) => {
       catch (error) { setStatus(String(error), "error"); return; }
     }
     settings.shortcuts.splice(index, 1);
+    expandedShortcut = null;
     await save(); renderShortcuts();
     return;
   }
@@ -1156,6 +1227,12 @@ document.addEventListener("change", async (event) => {
       }
     }
     await save(); renderAll();
+  }
+  if (event.target.dataset.groupField) {
+    const group = settings.shortcutGroups.find((item) => item.id === event.target.dataset.groupId);
+    group.name = event.target.value.trim() || "Untitled";
+    await save(); renderShortcuts();
+    return;
   }
   const shortcutCard = event.target.closest("[data-shortcut-index]");
   if (shortcutCard && event.target.dataset.shortcutField) {
@@ -1409,19 +1486,30 @@ $("#add-preset").addEventListener("click", async () => {
 });
 $("#edit-shortcuts").addEventListener("click", () => {
   editingShortcuts = !editingShortcuts;
+  expandedShortcut = null;
   renderShortcuts();
 });
 $("#add-shortcut").addEventListener("click", async () => {
-  settings.shortcuts.push(newShortcut(uniqueId()));
+  const shortcut = newShortcut(uniqueId());
+  settings.shortcuts.unshift(shortcut);
+  expandedShortcut = shortcut.id;
   await save(); renderShortcuts();
-  $("#shortcut-list .shortcut-editor:last-child [data-shortcut-field=\"name\"]")?.select();
+  $("#shortcut-list .shortcut-editor [data-shortcut-field=\"name\"]")?.select();
+});
+$("#add-shortcut-group").addEventListener("click", async () => {
+  settings.shortcutGroups.push({ id: uniqueId(), name: "New group", color: GROUP_COLORS[settings.shortcutGroups.length % GROUP_COLORS.length] });
+  await save(); renderShortcuts();
+  [...document.querySelectorAll('[data-group-field="name"]')].at(-1)?.select();
 });
 $("#approve-shortcuts").addEventListener("click", () => approveShortcuts());
 makeSortable($("#shortcut-list"), {
-  itemSelector: ".shortcut-editor",
-  ignoreSelector: "input, textarea, button, label",
-  onSort: async (cards) => {
-    settings.shortcuts = cards.map((card) => settings.shortcuts[Number(card.dataset.shortcutIndex)]);
+  itemSelector: ".shortcut-button",
+  ignoreSelector: ".shortcut-editor",
+  onSort: async (children) => {
+    const layout = children.map((child) => child.dataset.groupHeading !== undefined
+      ? { group: child.dataset.groupHeading }
+      : { shortcut: child.dataset.shortcutId });
+    settings.shortcuts = reorderFromLayout(settings.shortcuts, layout);
     await save(); renderShortcuts();
   },
 });

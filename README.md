@@ -145,7 +145,7 @@ The installer verifies the copied executable against the app's SHA-256 digest, t
 
 ## Shortcuts
 
-**Shortcuts** (⌘2) is a page of one-click buttons, each running one shell command through `/bin/zsh -lc`. Choose **Edit** to add, rename, reorder (drag), or remove them. Hover a button to see its command.
+**Shortcuts** (⌘2) is a page of one-click buttons, each running one shell command through `/bin/zsh -lc`, sorted into colored groups. Drag a button to reorder it, including into another group. Hover a button to see its command. Choose **Edit**, then click a button to open it in place and change its name, command, group, or root setting, or delete it. In Edit mode, each group heading can be renamed, recolored, or removed (its shortcuts become ungrouped), and **＋ Group** adds one.
 
 Check **Run as root** for commands that need administrator rights, such as `pmset`. These run through the same root-owned helper as unattended automations, so after approval they keep working across restarts and macOS updates without asking for a password again. Unlike macOS Shortcuts, approval is not per run: **Approve** approves every pending root command with one macOS prompt and installs the helper first if needed. Clicking an unapproved button does the same and then runs it. A lock marks unapproved buttons. Editing a command requires approval again; **Revoke** removes one approval. Shortcuts are local to the Mac and never synced.
 

@@ -1281,18 +1281,36 @@ input[data-device-field="enabled"],
 
 
 
-/* Shortcuts: one click runs; Edit turns the list into editors. */
+/* Shortcuts: colored groups of one-click tiles. Drag to reorder; Edit opens a tile in place. */
 .title-actions { display: flex; align-items: center; gap: 8px; }
-.shortcut-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
-.shortcut-list.editing { grid-template-columns: 1fr; }
-.shortcut-list .empty { grid-column: 1 / -1; }
-.shortcut-button { display: flex; align-items: center; gap: 6px; }
+.shortcut-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 14px; }
+.shortcut-list > :is(.shortcut-group-heading, .shortcut-editor, .empty) { grid-column: 1 / -1; }
+.shortcut-group-heading { display: flex; align-items: center; gap: 7px; margin: 10px 4px -2px; color: var(--secondary); font-size: 12px; font-weight: 600; }
+.shortcut-list > .shortcut-group-heading:first-child { margin-top: 0; }
+.shortcut-group-heading::before { content: ""; flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--group); }
+.shortcut-group-heading.editing { margin-top: 12px; }
+.shortcut-group-heading.editing .device-name-input { flex: 1; color: var(--label); font-weight: 600; font-size: 12px; }
+.group-colors { display: flex; gap: 4px; }
+.group-color { width: 14px; height: 14px; padding: 0; border: 0; border-radius: 50%; background: var(--swatch); }
+.group-color[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--shell), 0 0 0 3.5px var(--swatch); }
+.shortcut-group-heading .icon-button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--secondary); }
+.shortcut-group-heading .icon-button:hover { background: var(--fill); color: var(--red); }
+.shortcut-group-heading .icon-button .ui-icon { width: 12px; height: 12px; }
+.shortcut-button { display: flex; align-items: center; gap: 6px; -webkit-user-select: none; user-select: none; background: color-mix(in srgb, var(--group, var(--tile)) 13%, var(--tile)); box-shadow: var(--tile-shadow), inset 3px 0 0 var(--group, transparent); }
+.shortcut-button:hover { background: color-mix(in srgb, var(--group, var(--tile)) 20%, var(--tile)); }
 .shortcut-button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .shortcut-button .ui-icon { width: 12px; height: 12px; color: var(--secondary); }
+.shortcut-button .disclosure { margin-left: auto; }
 .shortcut-button[aria-busy="true"] { color: var(--accent); }
 .shortcut-button[aria-busy="true"]::after { content: ""; flex-shrink: 0; margin-left: auto; width: 10px; height: 10px; border: 2px solid var(--fill-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin .9s linear infinite; }
+.shortcut-button.dragging { position: relative; z-index: 2; box-shadow: 0 8px 24px rgba(0, 0, 0, .18), 0 1px 4px rgba(0, 0, 0, .1); }
+#shortcut-list.sorting, #shortcut-list.sorting * { cursor: grabbing; }
 .shortcut-approval { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 14px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--tile); box-shadow: var(--tile-shadow); font-size: 12px; }
-.shortcut-editor { display: grid; gap: 8px; }
-.shortcut-editor .card-title input { flex: 1; min-width: 0; font-weight: 600; }
+.shortcut-editor .card-title .device-name-input { flex: 1; }
 .shortcut-editor textarea { width: 100%; min-height: 44px; font-family: var(--mono); font-size: 11px; resize: vertical; }
-.shortcut-editor .inline { justify-content: flex-start; }
+.shortcut-root-row { display: flex; align-items: center; gap: 8px; padding: 10px 12px 12px; }
+.group-pill { height: 24px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--fill); color: var(--label); font-size: 12px; }
+.group-pill:hover { background: var(--fill-strong); }
+.group-pill[style]::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--group); vertical-align: 1px; }
+.group-pill[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.group-pill[aria-pressed="true"]::before { background: #fff; }
