@@ -12,11 +12,10 @@ pub enum DeviceProfile {
 
 impl DeviceProfile {
     // Lights silently drop frames written closer together than this, measured with
-    // `grindlewaldctl measure-step-interval` (src/spacing.rs). The H6001 (Classic)
-    // is assumed to match the H6005 until it is measured.
+    // `grindlewaldctl measure-step-interval` (src/spacing.rs).
     pub const fn min_write_spacing_ms(self) -> u64 {
         match self {
-            Self::Classic => H6005_MIN_WRITE_SPACING_MS,
+            Self::Classic => H6001_MIN_WRITE_SPACING_MS,
             Self::H6005 => H6005_MIN_WRITE_SPACING_MS,
         }
     }
@@ -25,7 +24,7 @@ impl DeviceProfile {
     // so the frame after a switch waits this long, and the next switch twice this.
     pub const fn mode_switch_spacing_ms(self) -> u64 {
         match self {
-            Self::Classic => H6005_MODE_SWITCH_SPACING_MS,
+            Self::Classic => H6001_MODE_SWITCH_SPACING_MS,
             Self::H6005 => H6005_MODE_SWITCH_SPACING_MS,
         }
     }
@@ -68,6 +67,10 @@ impl DeviceProfile {
 // rate (under 1%) from 26 ms between same-mode frames and 47 ms after a switch.
 const H6005_MIN_WRITE_SPACING_MS: u64 = 26;
 const H6005_MODE_SWITCH_SPACING_MS: u64 = 47;
+// Measured on 2026-12-01: the H6001 keeps frames far closer together. The worst
+// of three connections was 5 ms between same-mode frames and 9 ms after a switch.
+const H6001_MIN_WRITE_SPACING_MS: u64 = 5;
+const H6001_MODE_SWITCH_SPACING_MS: u64 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameMode {

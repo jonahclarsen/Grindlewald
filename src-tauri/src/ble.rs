@@ -21,7 +21,7 @@ use crate::{
         keep_alive_frame, parse_hex_color, party_frames, power_frame, scene_frame, white_frame,
     },
     settings::{DeviceConfig, LightMode, Settings},
-    spacing::{SEARCH_CEILING_MS, SpacingProbe, TrialKind, find_minimum_spacing},
+    spacing::{SEARCH_CEILING_MS, SearchStep, SpacingProbe, SpacingSearch, TrialKind},
 };
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -33,6 +33,8 @@ pub struct DiscoveredDevice {
 
 pub const BLUETOOTH_OFF_MESSAGE: &str = "Bluetooth is off; lights unchanged";
 const MEASUREMENT_CONNECTIONS: usize = 3;
+const RECONNECT_ATTEMPTS: u32 = 5;
+const MAX_DISCONNECTS: u32 = 100;
 // A light that was not found is skipped, without another scan, for this long
 // while other targeted lights are reachable. Every scan for it costs the full
 // scan window, which would otherwise slow every change to the lights that are.
@@ -421,19 +423,27 @@ impl BleController {
         restored?;
         let same_mode = rounds
             .iter()
-            .map(|(same_mode, _)| *same_mode)
+            .map(|round| round.same_mode)
             .max()
             .unwrap_or(0);
-        let mode_switch = rounds.iter().map(|(_, switch)| *switch).max().unwrap_or(0);
+        let mode_switch = rounds
+            .iter()
+            .map(|round| round.mode_switch)
+            .max()
+            .unwrap_or(0);
         let each = rounds
             .iter()
-            .map(|(same_mode, switch)| format!("{same_mode}/{switch}"))
+            .map(|round| format!("{}/{}", round.same_mode, round.mode_switch))
             .collect::<Vec<_>>()
             .join(", ");
+        let disconnects = match rounds.iter().map(|round| round.disconnects).sum::<u32>() {
+            0 => String::new(),
+            count => format!(" It disconnected {count} times; those trials were retried."),
+        };
         let profile = device.profile;
         let model = profile.model_name();
         Ok(format!(
-            "{} ({model}): minimum step interval {same_mode} ms, and {mode_switch} ms after switching between color and white (worst of {} connections: {each} ms). {model} lights are currently set to {} ms and {} ms.",
+            "{} ({model}): minimum step interval {same_mode} ms, and {mode_switch} ms after switching between color and white (worst of {} connections: {each} ms).{disconnects} {model} lights are currently set to {} ms and {} ms.",
             device.name,
             rounds.len(),
             profile.min_write_spacing_ms(),
@@ -441,11 +451,58 @@ impl BleController {
         ))
     }
 
-    // Returns the same-mode and mode-switch spacing measured on one connection.
+    // Returns the same-mode and mode-switch spacing measured on one connection,
+    // and how often the light disconnected. A light that disconnects
+    // mid-search is reconnected and the search resumes.
     async fn measure_one_connection(
         &mut self,
         device: &DeviceConfig,
-    ) -> Result<(u64, u64), String> {
+    ) -> Result<MeasuredSpacing, String> {
+        let mut sequence = 0;
+        let mut found = Vec::new();
+        let mut disconnects = 0;
+        for kind in [TrialKind::SameMode, TrialKind::ModeSwitch] {
+            let mut search = SpacingSearch::default();
+            // A light can drop a fresh connection, so connecting gets a few tries.
+            let mut failed_reconnects = 0;
+            let gap = loop {
+                match self
+                    .search_on_connection(device, kind, &mut search, &mut sequence)
+                    .await
+                {
+                    Ok(SearchStep::Found(gap)) => break gap,
+                    Ok(SearchStep::Disconnected) if search.disconnects > MAX_DISCONNECTS => {
+                        return Err(format!("disconnected {MAX_DISCONNECTS} times"));
+                    }
+                    Ok(SearchStep::Disconnected) => failed_reconnects = 0,
+                    Err(error) if failed_reconnects >= RECONNECT_ATTEMPTS => return Err(error),
+                    Err(error) => {
+                        if std::env::var_os("GRINDLEWALD_TRACE_SPACING").is_some() {
+                            eprintln!("reconnecting: {error}");
+                        }
+                        failed_reconnects += 1;
+                    }
+                }
+                self.forget_connection(&normalize(&device.identifier));
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            };
+            disconnects += search.disconnects;
+            found.push(gap);
+        }
+        Ok(MeasuredSpacing {
+            same_mode: found[0],
+            mode_switch: found[1],
+            disconnects,
+        })
+    }
+
+    async fn search_on_connection(
+        &mut self,
+        device: &DeviceConfig,
+        kind: TrialKind,
+        search: &mut SpacingSearch,
+        sequence: &mut u32,
+    ) -> Result<SearchStep, String> {
         let missed = self.ensure_connected(std::slice::from_ref(device)).await?;
         if !missed.is_empty() {
             return Err(missed.describe());
@@ -471,15 +528,12 @@ impl BleController {
         {
             tokio::time::sleep_until(ready).await;
         }
-        let mut probe = SpacingProbe::start(&peripheral, control, device.profile).await?;
-        let same_mode = find_minimum_spacing(&mut probe).await;
-        probe.set_kind(TrialKind::ModeSwitch);
-        let mode_switch = match same_mode {
-            Ok(_) => find_minimum_spacing(&mut probe).await,
-            Err(_) => Err(String::new()),
-        };
+        let mut probe =
+            SpacingProbe::start(&peripheral, control, device.profile, kind, *sequence).await?;
+        let step = search.run(&mut probe).await;
+        *sequence = probe.trials_run();
         probe.finish().await;
-        Ok((same_mode?, mode_switch?))
+        step
     }
 
     // Connects what it can; Err only when Bluetooth itself fails.
@@ -694,6 +748,13 @@ impl BleController {
             }
         }
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct MeasuredSpacing {
+    same_mode: u64,
+    mode_switch: u64,
+    disconnects: u32,
 }
 
 // Lights drop frames that follow each other too closely, and drop more for a

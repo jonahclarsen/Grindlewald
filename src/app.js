@@ -1,6 +1,5 @@
 import { createSync } from "./sync.js";
 import { hasFloodlightAccount, isMobile, prepareMobile, startFloodlightAccount, startMobileUpdates } from "./mobile.js";
-import { lightsToMeasure, measureStepIntervalCommand } from "./step-interval.js";
 import { whitePositionFromHex, kelvinAtPosition, whiteAtPosition, whitePlaybackPosition, whiteSeekPhase, whiteBreathingCommand, whiteBreathingPaceCommand, whiteBreathingAvailable } from "./white-breathing.js";
 import { createControlQueue } from "./controls.js";
 import { availableScenes, diyBreatheAvailable, diyBreatheCommand, sceneCommand } from "./scenes.js";
@@ -856,7 +855,6 @@ function renderBreathingControls() {
   $("#white-breathing-sweep-output").value = sweepLabel;
   $("#white-breathing-sweep").setAttribute("aria-valuetext", sweepLabel);
   $(".white-breathing-controls").hidden = !whiteBreathingAvailable(controlled());
-  $("#step-interval-reminder").hidden = lightsToMeasure(settings.devices).length === 0;
   syncRangeFills();
 }
 
@@ -1422,26 +1420,6 @@ $("#white-breathing-sweep").addEventListener("change", async () => {
     }
   }
 });
-$("#measure-step-interval").addEventListener("click", async (event) => {
-  const button = event.currentTarget;
-  const result = $("#step-interval-result");
-  button.disabled = true;
-  button.textContent = "Measuring…";
-  result.hidden = true;
-  const messages = [];
-  for (const device of lightsToMeasure(settings.devices)) {
-    try {
-      messages.push(await call("execute_control", { command: measureStepIntervalCommand(device) }));
-    } catch (error) {
-      messages.push(String(error));
-    }
-  }
-  result.textContent = messages.join(" ");
-  result.hidden = false;
-  button.disabled = false;
-  button.textContent = "Measure H6001";
-});
-
 $("#breathing-interval").addEventListener("input", (event) => {
   settings.breathingIntervalMs = Number(event.target.value);
   renderBreathingControls();

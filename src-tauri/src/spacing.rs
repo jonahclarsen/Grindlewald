@@ -32,37 +32,72 @@ const QUERY_SPACING: Duration = Duration::from_millis(100);
 const REPLY_TIMEOUT: Duration = Duration::from_millis(800);
 const QUERY_ATTEMPTS: u32 = 4;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrialResult {
+    Kept,
+    Dropped,
+    // The light dropped the Bluetooth connection. An H6001 out of range does
+    // this at any gap, even before the first frame, so the trial is retried.
+    Disconnected,
+}
+
 pub trait SpacingTrial {
-    // Streams one trial's frames this many milliseconds apart; true if none were lost.
-    fn trial(&mut self, gap_ms: u64) -> impl Future<Output = Result<bool, String>> + Send;
+    // Streams one trial's frames this many milliseconds apart.
+    fn trial(&mut self, gap_ms: u64) -> impl Future<Output = Result<TrialResult, String>> + Send;
+}
+
+pub enum SearchStep {
+    Found(u64),
+    // The light disconnected; reconnect and run the same search again to resume.
+    Disconnected,
 }
 
 // Every gap from 1 ms upward gets SCAN_TRIALS trials (fewer once it has
 // already dropped too many to count). The answer is the first gap of the first
 // WINDOW_GAPS consecutive gaps with at most ALLOWED_DROPS drops between them:
 // 100 trials whose drop rate matches the background rather than crowding.
-pub async fn find_minimum_spacing(trial: &mut impl SpacingTrial) -> Result<u64, String> {
-    let mut drops = Vec::new();
-    for gap in 1..=SEARCH_CEILING_MS {
-        let mut dropped = 0;
-        for _ in 0..SCAN_TRIALS {
-            if !trial.trial(gap).await? {
-                dropped += 1;
-                if dropped > ALLOWED_DROPS {
-                    break;
+#[derive(Debug, Default)]
+pub struct SpacingSearch {
+    drops: Vec<u32>,
+    dropped: u32,
+    trials: u32,
+    pub disconnects: u32,
+}
+
+impl SpacingSearch {
+    pub async fn run(&mut self, trial: &mut impl SpacingTrial) -> Result<SearchStep, String> {
+        let trace = std::env::var_os("GRINDLEWALD_TRACE_SPACING").is_some();
+        while (self.drops.len() as u64) < SEARCH_CEILING_MS {
+            let gap = self.drops.len() as u64 + 1;
+            let result = trial.trial(gap).await?;
+            if trace {
+                eprintln!("{gap} ms: {result:?}");
+            }
+            if result == TrialResult::Disconnected {
+                self.disconnects += 1;
+                return Ok(SearchStep::Disconnected);
+            }
+            self.trials += 1;
+            if result == TrialResult::Dropped {
+                self.dropped += 1;
+            }
+            if self.trials == SCAN_TRIALS || self.dropped > ALLOWED_DROPS {
+                self.drops.push(std::mem::take(&mut self.dropped));
+                self.trials = 0;
+                if self.drops.len() >= WINDOW_GAPS
+                    && self.drops[self.drops.len() - WINDOW_GAPS..]
+                        .iter()
+                        .sum::<u32>()
+                        <= ALLOWED_DROPS
+                {
+                    return Ok(SearchStep::Found(gap + 1 - WINDOW_GAPS as u64));
                 }
             }
         }
-        drops.push(dropped);
-        if drops.len() >= WINDOW_GAPS
-            && drops[drops.len() - WINDOW_GAPS..].iter().sum::<u32>() <= ALLOWED_DROPS
-        {
-            return Ok(gap + 1 - WINDOW_GAPS as u64);
-        }
+        Err(format!(
+            "the light kept dropping frames even {SEARCH_CEILING_MS} ms apart"
+        ))
     }
-    Err(format!(
-        "the light kept dropping frames even {SEARCH_CEILING_MS} ms apart"
-    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +155,7 @@ pub struct SpacingProbe<'a> {
     profile: DeviceProfile,
     kind: TrialKind,
     sequence: u32,
+    primed: bool,
 }
 
 impl<'a> SpacingProbe<'a> {
@@ -127,6 +163,9 @@ impl<'a> SpacingProbe<'a> {
         peripheral: &'a Peripheral,
         control: Characteristic,
         profile: DeviceProfile,
+        kind: TrialKind,
+        // Continues a probe that lost its connection, so values keep alternating.
+        sequence: u32,
     ) -> Result<Self, String> {
         let notify_uuid = Uuid::parse_str(NOTIFY_CHARACTERISTIC)
             .map_err(|error| format!("invalid notify UUID: {error}"))?;
@@ -149,26 +188,35 @@ impl<'a> SpacingProbe<'a> {
             notify,
             notifications,
             profile,
-            kind: TrialKind::SameMode,
-            sequence: 0,
+            kind,
+            sequence,
+            primed: false,
         })
-    }
-
-    pub fn set_kind(&mut self, kind: TrialKind) {
-        self.kind = kind;
     }
 
     pub async fn finish(self) {
         let _ = self.peripheral.unsubscribe(&self.notify).await;
     }
 
-    async fn run_trial(&mut self, gap_ms: u64) -> Result<bool, String> {
-        if self.sequence == 0 {
+    async fn run_trial(&mut self, gap_ms: u64) -> Result<TrialResult, String> {
+        match self.stream_trial(gap_ms).await {
+            Ok(true) => Ok(TrialResult::Kept),
+            Ok(false) => Ok(TrialResult::Dropped),
+            Err(_) if !self.peripheral.is_connected().await.unwrap_or(false) => {
+                Ok(TrialResult::Disconnected)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn stream_trial(&mut self, gap_ms: u64) -> Result<bool, String> {
+        if !self.primed {
             // Start from color mode so the first same-mode trial does not begin
             // with a mode switch.
             let color = trial_frames(self.profile, TrialKind::SameMode, 0).frames[0];
             write_frame(self.peripheral, &self.control, &color).await?;
             tokio::time::sleep(SETTLE).await;
+            self.primed = true;
         }
         self.sequence += 1;
         let expected = trial_frames(self.profile, self.kind, self.sequence);
@@ -235,7 +283,7 @@ async fn write_frame(
 }
 
 impl SpacingTrial for SpacingProbe<'_> {
-    fn trial(&mut self, gap_ms: u64) -> impl Future<Output = Result<bool, String>> + Send {
+    fn trial(&mut self, gap_ms: u64) -> impl Future<Output = Result<TrialResult, String>> + Send {
         self.run_trial(gap_ms)
     }
 }
@@ -245,16 +293,26 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    async fn find_minimum_spacing(trial: &mut impl SpacingTrial) -> Result<u64, String> {
+        let mut search = SpacingSearch::default();
+        loop {
+            if let SearchStep::Found(gap) = search.run(trial).await? {
+                return Ok(gap);
+            }
+        }
+    }
+
     // Below the threshold a third of trials drop a frame; between flaky_below and
     // the threshold one in twelve does; above it, one in 150 (the background rate).
     struct Simulated {
         threshold: u64,
         flaky_below: u64,
+        disconnect_every: u32,
         calls: u32,
     }
 
     impl SpacingTrial for Simulated {
-        fn trial(&mut self, gap: u64) -> impl Future<Output = Result<bool, String>> + Send {
+        fn trial(&mut self, gap: u64) -> impl Future<Output = Result<TrialResult, String>> + Send {
             self.calls += 1;
             let period = if gap >= self.threshold {
                 150
@@ -263,7 +321,15 @@ mod tests {
             } else {
                 3
             };
-            std::future::ready(Ok(!self.calls.is_multiple_of(period)))
+            std::future::ready(Ok(
+                if self.disconnect_every > 0 && self.calls.is_multiple_of(self.disconnect_every) {
+                    TrialResult::Disconnected
+                } else if self.calls.is_multiple_of(period) {
+                    TrialResult::Dropped
+                } else {
+                    TrialResult::Kept
+                },
+            ))
         }
     }
 
@@ -271,6 +337,7 @@ mod tests {
         Simulated {
             threshold,
             flaky_below,
+            disconnect_every: 0,
             calls: 0,
         }
     }
@@ -313,6 +380,25 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn disconnected_trials_are_retried_without_counting_as_drops() {
+        let mut light = Simulated {
+            disconnect_every: 7,
+            ..simulate(26, 26)
+        };
+        let mut search = SpacingSearch::default();
+        let mut disconnects = 0;
+        let found = loop {
+            match search.run(&mut light).await.unwrap() {
+                SearchStep::Found(gap) => break gap,
+                SearchStep::Disconnected => disconnects += 1,
+            }
+        };
+        assert_eq!(found, 26);
+        assert!(disconnects > 0);
+        assert_eq!(search.disconnects, disconnects);
     }
 
     #[test]

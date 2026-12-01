@@ -196,7 +196,6 @@ Roughly in order of value. None has been started.
 8. **Microphone music mode.** Stream colors from the Mac or phone microphone using the envelope above. Party mode already has the frame path.
 9. **Slider sends.** Sending only on release is simpler, but Grindlewald's live dragging is better. Keep it unless it causes trouble.
 10. **Version reads.** Show software and hardware versions in light details, and use them to tell firmware-specific bugs apart.
-11. **Measure the H6001.** `DeviceProfile` spacing still reuses the H6005's values. This predates the APK work but belongs here too: see Minimum frame spacing in the README.
 
 ## Testing on real lights
 
