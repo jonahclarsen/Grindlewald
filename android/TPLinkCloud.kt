@@ -14,7 +14,9 @@ object TPLinkCloud {
     private const val HOST = "https://wap.tplinkcloud.com"
     // Plugs whose name contains this are floodlights, matching the Mac's script.
     private const val MATCH = "light"
-    private const val TOKEN_EXPIRED = -20651
+    // Sign in again on these: the token expired, or another sign-in to the same
+    // account (the Mac's script signs in on every run) replaced it.
+    private val SIGNED_OUT = setOf(-20651, -20675)
 
     /** Account data lives in no-backup app storage, so it never leaves this phone. */
     private fun file(context: Context) = File(context.noBackupFilesDir, "tplink.json")
@@ -85,8 +87,8 @@ object TPLinkCloud {
         fun <T> withToken(call: (String) -> T): T = try {
             call(token)
         } catch (error: CloudError) {
-            if (renewed || error.code != TOKEN_EXPIRED) throw error
-            // Tokens expire; sign in again once with the saved account.
+            if (renewed || error.code !in SIGNED_OUT) throw error
+            // Sign in again once with the saved account.
             renewed = true
             token = login(account.getString("email"), account.getString("password"), terminal)
             store(context, account.put("token", token))
