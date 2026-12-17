@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { controlTarget, controlledDevices, lightPickerHtml, loadDeselected, renameDeselected, storeDeselected, withControlTarget } from "../src/light-picker.js";
+import { controlTarget, controlledDevices, soloSelection, lightPickerHtml, loadDeselected, renameDeselected, storeDeselected, withControlTarget } from "../src/light-picker.js";
 
 const devices = [
   { name: "Desk", profile: "h6005", enabled: true },
@@ -52,4 +52,12 @@ test("selection survives renames and storage failures", () => {
   const broken = { getItem() { throw Error("blocked"); }, setItem() { throw Error("blocked"); } };
   assert.deepEqual([...loadDeselected(broken)], []);
   storeDeselected(deselected, broken);
+});
+
+test("a plain press selects only that light, or all again when it was alone", () => {
+  const names = ["Desk", "Shelf", "Lamp"];
+  assert.deepEqual([...soloSelection(names, new Set(names), "Shelf")], ["Shelf"]);
+  assert.deepEqual([...soloSelection(names, new Set(["Desk"]), "Shelf")], ["Shelf"]);
+  assert.deepEqual([...soloSelection(names, new Set(["Shelf"]), "Shelf")], names);
+  assert.deepEqual([...soloSelection(names, new Set(), "Lamp")], ["Lamp"]);
 });

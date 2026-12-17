@@ -50,32 +50,67 @@ export function lightPickerHtml(devices, deselected, escapeHtml) {
     `<button class="light-toggle" data-light="${escapeHtml(name)}" aria-pressed="${!deselected.has(name)}">${escapeHtml(name)}</button>`).join("");
 }
 
-// Press a light to flip it, then drag across others to give them the same state.
+// Which lights a plain press leaves selected: only the pressed one, or all of
+// them again when it was already the only one.
+export function soloSelection(names, selected, name) {
+  const alone = selected.has(name) && names.every((other) => other === name || !selected.has(other));
+  return new Set(alone ? names : [name]);
+}
+
+// Press a light to select only it, and drag across others to add them.
+// Shift-press flips just that light, and shift-drag gives others the same state.
 export function bindLightPicker(container, onChange) {
-  let paintState = null;
+  let drag = null;
   // Set by a pointer press so its follow-up click isn't treated as a keyboard press.
   // (Some browsers report touch clicks with detail 0, like keyboard ones.)
   let pointerPressed = false;
+  const toggles = () => [...container.querySelectorAll("[data-light]")];
+  const isOn = (toggle) => toggle.getAttribute("aria-pressed") === "true";
   const toggleAt = (x, y) => document.elementFromPoint(x, y)?.closest("[data-light]");
-  const paint = (toggle) => {
-    if (!toggle || !container.contains(toggle) || toggle.getAttribute("aria-pressed") === String(paintState)) return;
-    toggle.setAttribute("aria-pressed", String(paintState));
-    onChange(toggle.dataset.light, paintState);
+  const set = (toggle, state) => {
+    if (isOn(toggle) === state) return;
+    toggle.setAttribute("aria-pressed", String(state));
+    onChange(toggle.dataset.light, state);
+  };
+  const solo = (toggle) => {
+    const all = toggles();
+    const selected = soloSelection(all.map((t) => t.dataset.light),
+      new Set(all.filter(isOn).map((t) => t.dataset.light)), toggle.dataset.light);
+    for (const t of all) set(t, selected.has(t.dataset.light));
+  };
+  // Returns the state a drag from this light paints, and whether it waits for
+  // release to select every light (pressing the only selected one).
+  const press = (toggle, shift) => {
+    if (shift) {
+      const state = !isOn(toggle);
+      set(toggle, state);
+      return { state, start: toggle, selectAllOnRelease: false };
+    }
+    const alone = isOn(toggle) && toggles().every((t) => t === toggle || !isOn(t));
+    if (!alone) solo(toggle);
+    return { state: true, start: toggle, selectAllOnRelease: alone };
   };
   container.addEventListener("pointerdown", (event) => {
     const toggle = event.target.closest("[data-light]");
     if (!toggle || event.button !== 0) return;
     event.preventDefault();
     pointerPressed = true;
-    paintState = toggle.getAttribute("aria-pressed") !== "true";
+    drag = press(toggle, event.shiftKey);
     container.setPointerCapture(event.pointerId);
-    paint(toggle);
   });
   container.addEventListener("pointermove", (event) => {
-    if (paintState !== null) paint(toggleAt(event.clientX, event.clientY));
+    if (!drag) return;
+    const toggle = toggleAt(event.clientX, event.clientY);
+    if (!toggle || !container.contains(toggle) || toggle === drag.start) return;
+    drag.selectAllOnRelease = false;
+    set(toggle, drag.state);
   });
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
-    container.addEventListener(type, () => { paintState = null; });
+  container.addEventListener("pointerup", () => {
+    if (drag?.selectAllOnRelease) solo(drag.start);
+    drag = null;
+  });
+  for (const type of ["pointercancel", "lostpointercapture"]) {
+    container.addEventListener(type, () => { drag = null; });
   }
   container.addEventListener("keydown", () => { pointerPressed = false; });
   // Keyboard presses arrive as clicks with no pointer behind them.
@@ -83,8 +118,7 @@ export function bindLightPicker(container, onChange) {
     const toggle = event.target.closest("[data-light]");
     if (pointerPressed) { pointerPressed = false; return; }
     if (!toggle || event.detail !== 0) return;
-    paintState = toggle.getAttribute("aria-pressed") !== "true";
-    paint(toggle);
-    paintState = null;
+    if (event.shiftKey) set(toggle, !isOn(toggle));
+    else solo(toggle);
   });
 }
