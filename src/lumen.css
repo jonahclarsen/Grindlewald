@@ -1295,7 +1295,7 @@ input[data-device-field="enabled"],
 .shortcut-button .ui-icon { width: 12px; height: 12px; color: var(--secondary); }
 .shortcut-button .disclosure { margin-left: auto; }
 .shortcut-button[aria-busy="true"] { color: var(--accent); }
-.shortcut-button[aria-busy="true"]::after { content: ""; flex-shrink: 0; margin-left: auto; width: 10px; height: 10px; border: 2px solid var(--fill-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin .9s linear infinite; }
+.shortcut-button[aria-busy="true"]::after { content: ""; flex-shrink: 0; margin-left: auto; width: 10px; height: 10px; border: 2px solid var(--fill-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin .9s steps(12) infinite; }
 .shortcut-button.dragging { position: relative; z-index: 2; box-shadow: 0 8px 24px rgba(0, 0, 0, .18), 0 1px 4px rgba(0, 0, 0, .1); }
 #shortcut-list.sorting, #shortcut-list.sorting * { cursor: grabbing; }
 .shortcut-approval { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 14px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--tile); box-shadow: var(--tile-shadow); font-size: 12px; }

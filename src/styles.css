@@ -184,7 +184,7 @@ button { cursor: pointer; }
 .warning { color: #dbba7a; background: rgba(220, 171, 75, .08); border-radius: 8px; padding: 8px; font-size: 10px; line-height: 1.35; }
 .administrator-check { grid-column: 1 / -1; justify-self: start; }
 .discovery-progress { display: flex; align-items: center; justify-content: center; gap: 9px; padding: 18px; color: var(--muted); border: 1px dashed var(--border); border-radius: 13px; font-size: 11px; }
-.spinner { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.18); border-top-color: var(--gold); border-radius: 50%; animation: spin .75s linear infinite; }
+.spinner { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.18); border-top-color: var(--gold); border-radius: 50%; animation: spin .75s steps(12) infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 nav { position: absolute; left: 0; right: 0; bottom: 0; height: 65px; display: grid; grid-template-columns: repeat(3, 1fr); background: rgba(20,18,27,.92); border-top: 1px solid var(--border); backdrop-filter: blur(16px); }

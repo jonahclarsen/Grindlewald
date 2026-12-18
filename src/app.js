@@ -2,6 +2,7 @@ import { createSync } from "./sync.js";
 import { hasFloodlightAccount, isMobile, prepareMobile, startFloodlightAccount, startMobileUpdates } from "./mobile.js";
 import { whitePositionFromHex, kelvinAtPosition, whiteAtPosition, whitePlaybackPosition, whiteSeekPhase, whiteBreathingCommand, whiteBreathingPaceCommand, whiteBreathingAvailable } from "./white-breathing.js";
 import { createControlQueue } from "./controls.js";
+import { createPaintLimit } from "./paint-limit.js";
 import { availableScenes, diyBreatheAvailable, diyBreatheCommand, sceneCommand } from "./scenes.js";
 import { createAutomationEditorState } from "./automation-editors.js";
 import { homeNetworkMessage } from "./home-network.js";
@@ -156,11 +157,18 @@ function applyBreathingPlayback(frame) {
     breathingSeekQueue.clear();
   }
   latestBreathingFrame = frame;
+  requestBreathingPaint();
+}
+
+function paintBreathingPlayback() {
+  const frame = latestBreathingFrame;
+  if (document.hidden || !frame || !["breathe", "white-breathe"].includes(activeEffect)) return;
   if (frame.requestId >= breathingSeekRequestId) {
     if (frame.mode === "white" && !whitePointerDown) paintWhite(whitePlaybackPosition(frame.position));
     else if (frame.mode !== "white" && !huePointerDown) paintHue(frame.position / 1530 * 360);
   }
 }
+const requestBreathingPaint = createPaintLimit(paintBreathingPlayback, 100);
 
 function updateHue(hue, shouldSend = true) {
   const normalizedHue = Math.max(0, Math.min(360, hue));
@@ -272,8 +280,9 @@ async function refreshEffectState() {
   refreshingEffectState = true;
   try {
     const status = await call("connection_status");
-    if (!status.effectActive && controlsInFlight === 0) setEffectActive(null);
-    else if (status.breathing && controlsInFlight === 0) {
+    if (!status.effectActive && controlsInFlight === 0) {
+      if (activeEffect) setEffectActive(null);
+    } else if (status.breathing && controlsInFlight === 0) {
       const effect = status.breathing.mode === "white" ? "white-breathe" : "breathe";
       if (activeEffect !== effect) setEffectActive(effect);
       applyBreathingPlayback(status.breathing);
@@ -512,7 +521,10 @@ window.addEventListener("focus", () => {
 });
 document.addEventListener("visibilitychange", () => {
   updateAutomationEditorActivity();
-  if (!document.hidden) refreshVisibleNetwork();
+  if (!document.hidden) {
+    paintBreathingPlayback();
+    refreshVisibleNetwork();
+  }
 });
 
 function showPage(pageId) {
@@ -789,7 +801,7 @@ function refreshScheduleAvailability() {
     const schedule = settings.schedules[Number(status.dataset.schedulePauseStatus)];
     if (!schedule) return;
     const label = schedulePauseLabel(schedule);
-    status.textContent = label;
+    if (status.textContent !== label) status.textContent = label;
     status.hidden = !label;
     const summary = status.closest("[data-expand-schedule]");
     if (summary) summary.dataset.enabled = String(isScheduleEnabled(schedule));
@@ -861,7 +873,7 @@ function renderBreathingControls() {
 function renderAll() {
   renderLightPicker();
   renderLightSelection();
-  if (latestBreathingFrame) applyBreathingPlayback(latestBreathingFrame);
+  paintBreathingPlayback();
   $("#connection-hold-seconds").value = settings.connectionHoldSeconds;
   renderBreathingControls();
   renderScenes();
@@ -1308,7 +1320,7 @@ $("#hue-track").addEventListener("pointerdown", () => { huePointerDown = true; }
 for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
   $("#hue-track").addEventListener(event, () => {
     huePointerDown = false;
-    if (latestBreathingFrame) applyBreathingPlayback(latestBreathingFrame);
+    paintBreathingPlayback();
   });
 }
 makeDraggable($("#hue-track"), (position) => updateHue(position * 360));
@@ -1316,7 +1328,7 @@ $("#white-track").addEventListener("pointerdown", () => { whitePointerDown = tru
 for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
   $("#white-track").addEventListener(event, () => {
     whitePointerDown = false;
-    if (latestBreathingFrame) applyBreathingPlayback(latestBreathingFrame);
+    paintBreathingPlayback();
   });
 }
 makeDraggable($("#white-track"), updateWhite);
