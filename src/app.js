@@ -6,6 +6,7 @@ import { createPaintLimit } from "./paint-limit.js";
 import { availableScenes, diyBreatheAvailable, diyBreatheCommand, sceneCommand } from "./scenes.js";
 import { createAutomationEditorState } from "./automation-editors.js";
 import { homeNetworkMessage } from "./home-network.js";
+import { freeName, nextPresetName } from "./names.js";
 import { makeSortable } from "./sortable.js";
 import { bindLightPicker, controlTarget, controlledDevices, lightPickerHtml, loadDeselected, renameDeselected, storeDeselected, withControlTarget } from "./light-picker.js";
 import { createErrorPanel, createStatusReporter, summarizeError } from "./errors.js";
@@ -377,7 +378,8 @@ function queueControl(command) {
 }
 
 function setEffectActive(effect) {
-  if (effect !== activeEffect) {
+  const changed = effect !== activeEffect;
+  if (changed) {
     breathingSeekQueue.clear();
     breathingSeekRequestId = 0;
     latestBreathingFrame = null;
@@ -386,10 +388,11 @@ function setEffectActive(effect) {
   if (effect) setActiveScene(null);
   $("#hue-track").setAttribute("aria-label", effect === "breathe" ? "Breathing hue; drag to move within the cycle" : "Color hue");
   $("#color-picker-hint").textContent = effect === "breathe" ? "Breathing · drag to move" : "Drag to choose a hue";
-  if (effect !== "breathe" && settings) paintHue(hueFromHex(settings.color));
+  // Only after a change: during a drag, both ends of the hue track are the same red.
+  if (changed && effect !== "breathe" && settings) paintHue(hueFromHex(settings.color));
   $("#white-track").setAttribute("aria-label", effect === "white-breathe" ? "Breathing warmth; drag to move within the sweep" : "White warmth");
   $("#white-picker-hint").textContent = effect === "white-breathe" ? "Breathing · drag to move" : "Dedicated white LEDs";
-  if (effect !== "white-breathe" && settings) paintWhite(whitePositionFromHex(settings.white));
+  if (changed && effect !== "white-breathe" && settings) paintWhite(whitePositionFromHex(settings.white));
   const whiteButton = $("#white-breathing-button");
   whiteButton.classList.toggle("active", effect === "white-breathe");
   whiteButton.setAttribute("aria-pressed", String(effect === "white-breathe"));
@@ -643,7 +646,7 @@ function renderSchedules() {
         <small class="field full schedule-pause-status" data-schedule-pause-status="${index}" ${pauseLabel ? "" : "hidden"}>${escapeHtml(pauseLabel)}</small>
         <label class="field">Every day at<input type="time" data-schedule-field="time" value="${escapeHtml(schedule.time)}"></label>
         <div class="field run-on-use"><label><input type="checkbox" data-schedule-field="runOnUse" ${schedule.runOnUse ? "checked" : ""}>or once the ${isMobile ? "Mac" : "computer"} is used after</label><input type="time" data-schedule-field="runOnUseAfter" aria-label="Computer used after" value="${escapeHtml(schedule.runOnUseAfter || defaultRunOnUseAfter(schedule.time))}" ${schedule.runOnUse ? "" : "disabled"}><small data-run-on-use-error role="alert" hidden></small></div>
-        <label class="field">Preset<select data-schedule-field="preset">${presetOptions.replace(`value="${escapeHtml(schedule.preset)}"`, `value="${escapeHtml(schedule.preset)}" selected`)}</select></label>
+        <label class="field">Preset<select data-schedule-field="preset">${presetOptions.replace(`value="${escapeHtml(schedule.preset)}"`, (option) => `${option} selected`)}</select></label>
         <div class="field full">Lights <span class="check-row"><label class="check-pill"><input type="checkbox" data-schedule-field="allLights" ${allLights ? "checked" : ""}>All lights</label>${settings.devices.map((device) => `<label class="check-pill"><input type="checkbox" data-schedule-light="${escapeHtml(device.name)}" ${!allLights && schedule.lights.includes(device.name) ? "checked" : ""}>${escapeHtml(device.name)}</label>`).join("") || "No lights configured"}</span><small>${!schedule.preset || (!allLights && !schedule.lights.length) ? "This preset will not change the lights." : allLights ? "This preset will change all enabled lights." : "This preset will change the selected lights."}</small></div>
         <div class="field full">Floodlights <span class="radio-row" role="radiogroup" aria-label="Floodlights"><label class="radio-pill"><input type="radio" name="floodlights-${escapeHtml(schedule.id)}" value="on_home_network" data-floodlight-network ${floodlightAction === "on_home_network" ? "checked" : ""}><span>Turn on if on home network</span></label><label class="radio-pill"><input type="radio" name="floodlights-${escapeHtml(schedule.id)}" value="on" data-schedule-field="floodlights" ${floodlightAction === "on" ? "checked" : ""}>Turn on</label><label class="radio-pill"><input type="radio" name="floodlights-${escapeHtml(schedule.id)}" value="off" data-schedule-field="floodlights" ${floodlightAction === "off" ? "checked" : ""}>Turn off</label></span><small data-network-help>${escapeHtml(networkMessage(schedule))}</small></div>
         <div class="field full">System appearance<span class="radio-row appearance-options" role="radiogroup" aria-label="System appearance"><label class="radio-pill"><input type="radio" name="appearance-${escapeHtml(schedule.id)}" value="unchanged" data-schedule-field="systemAppearance" ${systemAppearance === "unchanged" ? "checked" : ""}>Leave unchanged</label><label class="radio-pill"><input type="radio" name="appearance-${escapeHtml(schedule.id)}" value="light" data-schedule-field="systemAppearance" ${systemAppearance === "light" ? "checked" : ""}>Light</label><label class="radio-pill"><input type="radio" name="appearance-${escapeHtml(schedule.id)}" value="dark" data-schedule-field="systemAppearance" ${systemAppearance === "dark" ? "checked" : ""}>Dark</label></span></div>
@@ -964,8 +967,9 @@ document.addEventListener("click", async (event) => {
     return;
   }
   const clickedEditor = event.target.closest("[data-editor-key]");
-  // Re-rendering here would detach a tile's switch before its change event reaches the document.
-  if (expandedEditorKey && clickedEditor?.dataset.editorKey !== expandedEditorKey && !event.target.closest(".light-tile input")) {
+  // Re-rendering here would detach a tile's switch before its change event reaches the document,
+  // and ＋ has just opened its new preset.
+  if (expandedEditorKey && clickedEditor?.dataset.editorKey !== expandedEditorKey && !event.target.closest(".light-tile input, #add-preset")) {
     expandedEditorKey = null;
     renderPresets();
     renderDevices();
@@ -1057,7 +1061,7 @@ document.addEventListener("click", async (event) => {
       renderDevices();
       return;
     }
-    settings.devices.push({ ...device, identifier: canonicalIdentifier(device.identifier), profile: protocolForDeviceName(device.name), enabled: true });
+    settings.devices.push({ ...device, name: freeName(settings.devices.map((other) => other.name), device.name), identifier: canonicalIdentifier(device.identifier), profile: protocolForDeviceName(device.name), enabled: true });
     expandedEditorKey = `device:${settings.devices.length - 1}`;
     await save(); renderAll();
   }
@@ -1186,7 +1190,8 @@ document.addEventListener("input", (event) => {
   if (!event.target.hasAttribute("data-schedule-name-input")) return;
   const card = event.target.closest("[data-schedule-index]");
   const schedule = settings.schedules[Number(card.dataset.scheduleIndex)];
-  schedule.name = event.target.value;
+  // Keep the last name while the field is empty; an automation can't be saved without one.
+  schedule.name = event.target.value.trim() ? event.target.value : schedule.name;
   card.querySelector("[data-edit-schedule-name]").textContent = schedule.name || "Untitled automation";
   sizeNameInput(event.target);
   save();
@@ -1194,6 +1199,7 @@ document.addEventListener("input", (event) => {
 
 document.addEventListener("focusout", (event) => {
   if (!event.target.hasAttribute("data-schedule-name-input")) return;
+  if (!event.target.value.trim()) event.target.value = event.target.parentElement.querySelector("[data-edit-schedule-name]").textContent;
   event.target.hidden = true;
   event.target.parentElement.querySelector("[data-edit-schedule-name]").hidden = false;
 });
@@ -1230,7 +1236,16 @@ document.addEventListener("change", async (event) => {
     } else {
       const field = event.target.dataset.presetField;
       const oldName = preset.name;
-      preset[field] = field === "brightness" ? Number(event.target.value) / 100 : event.target.value;
+      if (field === "name") {
+        const name = event.target.value.trim();
+        if (!name) {
+          event.target.value = oldName;
+          return;
+        }
+        preset.name = freeName(settings.presets.filter((other) => other !== preset).map((other) => other.name), name);
+      } else {
+        preset[field] = field === "brightness" ? Number(event.target.value) / 100 : event.target.value;
+      }
       if (field === "name") {
         sync?.renamePreset(oldName, preset.name);
         settings.schedules.forEach((schedule) => { if (schedule.preset === oldName) schedule.preset = preset.name; });
@@ -1305,9 +1320,18 @@ document.addEventListener("change", async (event) => {
       sizeNameInput(event.target);
       return;
     }
+    if (field === "identifier") {
+      const identifier = canonicalIdentifier(event.target.value);
+      const owner = settings.devices.find((other) => other !== device && canonicalIdentifier(other.identifier) === identifier);
+      if (!identifier || owner) {
+        event.target.value = canonicalIdentifier(device.identifier);
+        if (owner) setStatus(`${owner.name} already uses that Bluetooth identifier`, "error");
+        return;
+      }
+    }
     device[field] = event.target.type === "checkbox"
       ? event.target.checked
-      : field === "identifier" ? canonicalIdentifier(event.target.value) : field === "name" ? event.target.value.trim() : event.target.value;
+      : field === "identifier" ? canonicalIdentifier(event.target.value) : field === "name" ? freeName(settings.devices.filter((other) => other !== device).map((other) => other.name), event.target.value.trim()) : event.target.value;
     if (field === "name") {
       settings.schedules.forEach((schedule) => { schedule.lights = schedule.lights.map((name) => name === oldName ? device.name : name); });
       if (renameDeselected(deselectedLights, oldName, device.name)) storeDeselected(deselectedLights);
@@ -1332,16 +1356,28 @@ for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
   });
 }
 makeDraggable($("#white-track"), updateWhite);
+// The keys a native slider answers to; null for any other key.
+function sliderKeyValue(event, { step, maximum }) {
+  if (event.metaKey) return null;
+  const value = Number(event.currentTarget.getAttribute("aria-valuenow"));
+  const target = {
+    ArrowLeft: value - step, ArrowDown: value - step, ArrowRight: value + step, ArrowUp: value + step,
+    PageDown: value - step * 5, PageUp: value + step * 5, Home: 0, End: maximum,
+  }[event.key];
+  return target === undefined ? null : Math.max(0, Math.min(maximum, target));
+}
 $("#hue-track").addEventListener("keydown", (event) => {
-  if (event.metaKey || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+  const hue = sliderKeyValue(event, { step: 3, maximum: 360 });
+  if (hue === null) return;
   event.preventDefault();
-  updateHue(Number(event.currentTarget.getAttribute("aria-valuenow")) + (event.key === "ArrowRight" ? 3 : -3));
+  updateHue(hue);
   if (activeEffect !== "breathe") save();
 });
 $("#white-track").addEventListener("keydown", (event) => {
-  if (event.metaKey || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+  const warmth = sliderKeyValue(event, { step: 2, maximum: 100 });
+  if (warmth === null) return;
   event.preventDefault();
-  updateWhite(Number(event.currentTarget.getAttribute("aria-valuenow")) / 100 + (event.key === "ArrowRight" ? 0.02 : -0.02));
+  updateWhite(warmth / 100);
   if (activeEffect !== "white-breathe") save();
 });
 $("#brightness").addEventListener("input", (event) => {
@@ -1470,7 +1506,7 @@ $("#experimental-restore").addEventListener("click", () => {
 });
 
 $("#add-preset").addEventListener("click", async () => {
-  settings.presets.push({ name: `preset-${settings.presets.length + 1}`, mode: "color", value: "#8e72e8", brightness: 0.5 });
+  settings.presets.push({ name: nextPresetName(settings.presets.map((preset) => preset.name)), mode: "color", value: "#8e72e8", brightness: 0.5 });
   expandedEditorKey = `preset:${settings.presets.length - 1}`;
   await save(); renderAll();
 });

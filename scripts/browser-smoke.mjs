@@ -46,9 +46,23 @@ try {
    await page.keyboard.press('Shift+Enter');
   }
   assert.deepEqual(await pressed(),['true','true']);
+  // The hue knob stays at the end it is moved to, though both ends are red.
+  const hue=page.locator('#hue-track');
+  await hue.press('End');
+  assert.equal(await hue.getAttribute('aria-valuenow'),'360');
+  await hue.press('Home');
+  assert.equal(await hue.getAttribute('aria-valuenow'),'0');
   await page.locator('[data-page="settings-page"]').click();
   await page.locator('#add-preset').click();
-  await page.locator('#preset-editor [data-expand-editor]').last().click();
+  // The new preset opens by itself, and a blank or taken name never blocks saving.
+  const presetName=page.locator('[data-preset-field="name"]');
+  assert.equal(await presetName.inputValue(),'preset-6');
+  await presetName.fill('');
+  await presetName.press('Tab');
+  assert.equal(await presetName.inputValue(),'preset-6');
+  await presetName.fill('Daytime');
+  await presetName.press('Tab');
+  await page.waitForFunction(()=>document.querySelector('[data-preset-field="name"]')?.value==='Daytime 2');
   await page.locator('[data-preset-field="name"]').last().fill('CI palette');
   await page.locator('[data-preset-field="name"]').last().press('Tab');
   // Brightness label follows the slider while dragging, before it is released.
@@ -135,7 +149,6 @@ try {
  await phone.waitForFunction(()=>document.querySelector('[data-device-field="identifier"]')?.value==='SYNTHETIC-ANDROID');
  await phone.context().setOffline(true);
  await phone.locator('#add-preset').click();
- await phone.locator('#preset-editor [data-expand-editor]').last().click();
  await phone.locator('[data-preset-field="name"]').last().fill('Offline palette');
  await phone.locator('[data-preset-field="name"]').last().press('Tab');
  await phone.locator('[data-page="controller-page"]').click();

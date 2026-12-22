@@ -171,10 +171,12 @@ export class SyncModel {
       result[record.kind].push(value);
       this.state.ids[record.kind][key(record.kind,value)] = id;
     }
-    // Light order is per platform: each keeps its own arrangement and appends new lights.
-    const rank = new Map(settings.devices.map((device, index) => [this.resolveId(previousIds.devices[device.identifier]), index]));
-    const rankOf = device => rank.get(this.state.ids.devices[device.identifier]) ?? Infinity;
-    result.devices.sort((a, b) => rankOf(a) - rankOf(b));
+    // Order is per platform: each keeps its own arrangement and appends new lights and presets.
+    for (const kind of ['devices', 'presets']) {
+      const rank = new Map(settings[kind].map((item, index) => [this.resolveId(previousIds[kind][key(kind, item)]), index]));
+      const rankOf = item => rank.get(this.state.ids[kind][key(kind, item)]) ?? Number.MAX_SAFE_INTEGER;
+      result[kind].sort((a, b) => rankOf(a) - rankOf(b));
+    }
     if (result.schedules) {
       // A preset deleted on one device while the other chose it leaves no preset.
       for (const schedule of result.schedules) if (schedule.preset && !result.presets.some(preset => preset.name === schedule.preset)) schedule.preset = '';

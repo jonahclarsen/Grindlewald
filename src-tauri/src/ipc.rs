@@ -41,6 +41,21 @@ pub async fn serve(state: SharedState) -> Result<(), String> {
     }
 }
 
+// Always answers, so a CLI from another app version gets a reason instead of a
+// closed connection.
+async fn respond(request: &str, state: &SharedState) -> CommandResponse {
+    let result = match serde_json::from_str::<ControlCommand>(request) {
+        Ok(command) => state.execute(command).await,
+        Err(error) => Err(format!(
+            "Grindlewald did not understand this command; update the app and grindlewaldctl to the same version ({error})"
+        )),
+    };
+    match result {
+        Ok(message) => CommandResponse { ok: true, message },
+        Err(message) => CommandResponse { ok: false, message },
+    }
+}
+
 async fn handle(stream: UnixStream, state: SharedState) -> Result<(), String> {
     let (reader, mut writer) = stream.into_split();
     let mut request = String::new();
@@ -48,16 +63,27 @@ async fn handle(stream: UnixStream, state: SharedState) -> Result<(), String> {
         .read_line(&mut request)
         .await
         .map_err(|error| error.to_string())?;
-    let command: ControlCommand =
-        serde_json::from_str(&request).map_err(|error| error.to_string())?;
-    let response = match state.execute(command).await {
-        Ok(message) => CommandResponse { ok: true, message },
-        Err(message) => CommandResponse { ok: false, message },
-    };
+    let response = respond(&request, &state).await;
     let mut json = serde_json::to_vec(&response).map_err(|error| error.to_string())?;
     json.push(b'\n');
     writer
         .write_all(&json)
         .await
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unknown_commands_get_an_explanation() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = SharedState::new(directory.path().join("settings.json"));
+        for request in [r#"{"command":"from_the_future"}"#, "not json", ""] {
+            let response = respond(request, &state).await;
+            assert!(!response.ok);
+            assert!(response.message.contains("same version"));
+        }
+    }
 }

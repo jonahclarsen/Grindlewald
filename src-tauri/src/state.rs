@@ -293,7 +293,14 @@ impl SharedState {
         | ControlCommand::Scene { device, .. }
         | ControlCommand::DiyBreathe { device, .. } = &command
         {
-            *self.effect_lights.lock().unwrap() = device.clone();
+            // A streamed effect that is already running keeps its own lights.
+            let streamed = !matches!(
+                command,
+                ControlCommand::Scene { .. } | ControlCommand::DiyBreathe { .. }
+            );
+            if !(streamed && self.party_active.load(Ordering::SeqCst)) {
+                *self.effect_lights.lock().unwrap() = device.clone();
+            }
         }
         if let ControlCommand::Party { device } = &command {
             return self.start_party(device.clone()).await;
@@ -1659,6 +1666,24 @@ mod tests {
         let _ = state.execute(ControlCommand::StopEffect).await;
         assert_eq!(state.load_settings().unwrap().color, "#0000ff");
         assert!(state.light_selection.borrow().is_none());
+    }
+
+    #[tokio::test]
+    async fn starting_an_effect_while_one_runs_keeps_the_running_effects_lights() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = SharedState::new(directory.path().join("settings.json"));
+        state.party_active.store(true, Ordering::SeqCst);
+        *state.effect_lights.lock().unwrap() = Some("Desk".to_string().into());
+        let message = state
+            .execute(ControlCommand::Party {
+                device: Some("Shelf".to_string().into()),
+            })
+            .await
+            .unwrap();
+        assert!(message.contains("already running"));
+        // Stopping must restore Desk, which is still showing party colors.
+        let lights = state.effect_lights.lock().unwrap().clone().unwrap();
+        assert!(lights.includes("Desk") && !lights.includes("Shelf"));
     }
 
     #[tokio::test]
