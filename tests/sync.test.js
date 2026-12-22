@@ -197,3 +197,14 @@ test('the relay hides automations from apps that predate them',async()=>{
  assert.deepEqual(await kinds({records:{}}),['devices','presets']);
  assert.deepEqual(await kinds({records:{},automations:true}),['automations','devices','presets']);
 });
+test('syncing keeps each platform\'s preset order and appends new ones',()=>{
+ const names=['daytime','eveningtime','nighttime','nighttimedark','crashtime'];
+ const local={devices:[],presets:names.map(name=>({name,mode:'color',value:'#ff0000',brightness:0.4})),schedules:[]};
+ // Ids that sort in the opposite order to the presets.
+ let id=100;const desktop=new SyncModel('macos',undefined,()=>`test-${--id}`);desktop.capture(local);
+ const phone=model('android');phone.merge(desktop.state.records);const mobile=phone.materialize({devices:[],presets:[],schedules:[]});
+ phone.renamePreset('nighttime','bedtime');mobile.presets.find(preset=>preset.name==='nighttime').name='bedtime';
+ mobile.presets.unshift({name:'from phone',mode:'white',value:'#ffffff',brightness:1});phone.capture(mobile);
+ desktop.merge(phone.state.records);
+ assert.deepEqual(desktop.materialize(local).presets.map(preset=>preset.name),['daytime','eveningtime','bedtime','nighttimedark','crashtime','from phone']);
+});
